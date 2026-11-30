@@ -20,12 +20,86 @@
 static const char* TAG = "mqtt_connect";
 static const char* TIMESTAMP_TOPIC = "/test";
 static const gpio_num_t STATUS_LED_GPIO = GPIO_NUM_2;
+enum { MAX_TOPIC_HANDLERS = 8, MAX_TOPIC_LENGTH = 96, MAX_MESSAGE_LENGTH = 512 };
+
+typedef struct {
+  char topic[MAX_TOPIC_LENGTH];
+  mqtt_message_handler_t handler;
+} topic_handler_t;
+
+static topic_handler_t topic_handlers[MAX_TOPIC_HANDLERS];
+static size_t topic_handler_count;
+static char incoming_payload[MAX_MESSAGE_LENGTH];
+static mqtt_message_handler_t incoming_handler;
+static int incoming_length;
 
 static EventGroupHandle_t wifi_events;
 static EventGroupHandle_t mqtt_events;
 static esp_mqtt_client_handle_t client;
 static const EventBits_t WIFI_CONNECTED = BIT0;
 static const EventBits_t MQTT_CONNECTED = BIT0;
+
+bool mqtt_register_topic_handler(const char* suffix,
+                                 mqtt_message_handler_t handler) {
+  if (client || !suffix || !*suffix || *suffix == '/' ||
+      suffix[strlen(suffix) - 1] == '/' || strpbrk(suffix, "+#") || !handler ||
+      topic_handler_count >= MAX_TOPIC_HANDLERS) {
+    return false;
+  }
+
+  char topic[MAX_TOPIC_LENGTH];
+  int length = snprintf(topic, sizeof(topic), "doors/%s/%s", THING_NAME, suffix);
+  if (length < 0 || (size_t)length >= sizeof(topic)) {
+    return false;
+  }
+
+  for (size_t i = 0; i < topic_handler_count; i++) {
+    if (strcmp(topic_handlers[i].topic, topic) == 0) {
+      return false;
+    }
+  }
+
+  topic_handler_t* entry = &topic_handlers[topic_handler_count++];
+  memcpy(entry->topic, topic, (size_t)length + 1);
+  entry->handler = handler;
+  return true;
+}
+
+static void handle_incoming_data(esp_mqtt_event_handle_t event) {
+  if (event->current_data_offset == 0) {
+    incoming_handler = NULL;
+    incoming_length = 0;
+    if (event->total_data_len > MAX_MESSAGE_LENGTH ||
+        event->total_data_len < 0) {
+      ESP_LOGW(TAG, "Dropping oversized MQTT message");
+      return;
+    }
+
+    for (size_t i = 0; i < topic_handler_count; i++) {
+      size_t length = strlen(topic_handlers[i].topic);
+      if (event->topic_len >= 0 && (size_t)event->topic_len == length &&
+          memcmp(event->topic, topic_handlers[i].topic, length) == 0) {
+        incoming_handler = topic_handlers[i].handler;
+        incoming_length = event->total_data_len;
+        break;
+      }
+    }
+  }
+
+  if (!incoming_handler || event->current_data_offset < 0 ||
+      event->data_len < 0 || event->current_data_offset > incoming_length ||
+      event->data_len > incoming_length - event->current_data_offset) {
+    return;
+  }
+
+  memcpy(incoming_payload + event->current_data_offset, event->data,
+         event->data_len);
+  if (event->current_data_offset + event->data_len == incoming_length) {
+    mqtt_message_handler_t handler = incoming_handler;
+    incoming_handler = NULL;
+    handler(incoming_payload, (size_t)incoming_length);
+  }
+}
 
 static void wifi_event_handler(void* arg, esp_event_base_t base,
                                int32_t event_id, void* data) {
@@ -47,13 +121,29 @@ static void mqtt_event_handler(void* arg, esp_event_base_t base,
     xEventGroupSetBits(mqtt_events, MQTT_CONNECTED);
     gpio_set_level(STATUS_LED_GPIO, 1);
     ESP_LOGI(TAG, "Connected to AWS IoT");
+    for (size_t i = 0; i < topic_handler_count; i++) {
+      if (esp_mqtt_client_subscribe(client, topic_handlers[i].topic, 1) < 0) {
+        ESP_LOGW(TAG, "Subscription failed: %s", topic_handlers[i].topic);
+      }
+    }
     return;
   }
 
   if (event_id == MQTT_EVENT_DISCONNECTED) {
+    incoming_handler = NULL;
     xEventGroupClearBits(mqtt_events, MQTT_CONNECTED);
     gpio_set_level(STATUS_LED_GPIO, 0);
     ESP_LOGW(TAG, "MQTT disconnected; reconnecting automatically");
+    return;
+  }
+
+  if (event_id == MQTT_EVENT_DATA) {
+    handle_incoming_data((esp_mqtt_event_handle_t)data);
+    return;
+  }
+
+  if (event_id == MQTT_EVENT_SUBSCRIBED) {
+    ESP_LOGI(TAG, "MQTT subscription acknowledged");
   }
 }
 

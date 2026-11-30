@@ -1,3 +1,4 @@
+#include "door_controller.h"
 #include "display/OLED/OLED_display.h"
 #include "display/led/rgb_led.h"
 #include "ir/ir_remote.h"
@@ -5,9 +6,10 @@
 #include "rfid/rfid.h"
 
 void app_main(void) {
-  // rgb_led_start();
+  rgb_led_start();
   // ir_remote_start();
-  // mqtt_start();
-  // rfid_start();
   oled_display_start();
+  door_controller_start();
+  mqtt_start();
+  rfid_start();
 }
