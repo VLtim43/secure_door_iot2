@@ -1,19 +1,23 @@
 import 'package:flutter/material.dart';
 
-class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+import 'pages/activity/activity.dart';
+import 'pages/home/totp.dart';
+import 'pages/settings/settings.dart';
+
+class AppShell extends StatefulWidget {
+  const AppShell({super.key});
 
   @override
-  State<HomePage> createState() => _HomePageState();
+  State<AppShell> createState() => _AppShellState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _AppShellState extends State<AppShell> {
   int selectedIndex = 0;
 
   final pages = const [
-    Center(child: Text('Door page')),
-    Center(child: Text('Activity page')),
-    Center(child: Text('Settings page')),
+    TOTPpage(),
+    ActivityPage(),
+    SettingsPage(),
   ];
 
   @override
