@@ -13,5 +13,5 @@ bool mqtt_is_connected(void);
 // on every connection. Returns false if full, invalid, or already registered.
 bool mqtt_register_topic_handler(const char* suffix,
                                  mqtt_message_handler_t handler);
-// Returns the MQTT message ID, or -1 if the scan could not be queued.
-int mqtt_publish_card_uid(const char* uid);
+// Publish one card scan with its request ID. Returns message ID or -1.
+int mqtt_publish_card_uid(const char* uid, const char* request_id);

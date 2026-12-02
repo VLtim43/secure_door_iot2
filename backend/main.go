@@ -15,12 +15,14 @@ import (
 
 type CardRead struct {
 	UID       string `json:"uid"`
+	RequestID string `json:"request_id"`
 	ThingName string `json:"thing_name"`
 }
 
 type Decision struct {
-	UID      string `json:"uid"`
-	Decision string `json:"decision"`
+	UID       string `json:"uid"`
+	RequestID string `json:"request_id"`
+	Decision  string `json:"decision"`
 }
 
 func main() {
@@ -34,8 +36,8 @@ func main() {
 	})
 
 	lambda.Start(func(ctx context.Context, card CardRead) error {
-		if card.UID == "" || card.ThingName == "" {
-			return fmt.Errorf("missing UID or thing name")
+		if card.UID == "" || card.RequestID == "" || card.ThingName == "" {
+			return fmt.Errorf("missing UID, request ID, or thing name")
 		}
 
 		decision := "no"
@@ -45,8 +47,9 @@ func main() {
 		}
 
 		payload, err := json.Marshal(Decision{
-			UID:      card.UID,
-			Decision: decision,
+			UID:       card.UID,
+			RequestID: card.RequestID,
+			Decision:  decision,
 		})
 
 		if err != nil {

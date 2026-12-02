@@ -255,15 +255,17 @@ bool mqtt_is_connected(void) {
   return mqtt_events && (xEventGroupGetBits(mqtt_events) & MQTT_CONNECTED);
 }
 
-int mqtt_publish_card_uid(const char* uid) {
-  if (!client || !mqtt_is_connected() || !uid) {
+int mqtt_publish_card_uid(const char* uid, const char* request_id) {
+  if (!client || !mqtt_is_connected() || !uid || !request_id) {
     return -1;
   }
 
   char topic[96];
-  char payload[96];
+  char payload[160];
   int topic_len = snprintf(topic, sizeof(topic), "doors/%s/card-read", THING_NAME);
-  int payload_len = snprintf(payload, sizeof(payload), "{\"uid\":\"%s\"}", uid);
+  int payload_len = snprintf(payload, sizeof(payload),
+                             "{\"uid\":\"%s\",\"request_id\":\"%s\"}", uid,
+                             request_id);
   if (topic_len < 0 || (size_t)topic_len >= sizeof(topic) ||
       payload_len < 0 || (size_t)payload_len >= sizeof(payload)) {
     ESP_LOGW(TAG, "Card topic or payload too long");

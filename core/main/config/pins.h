@@ -1,6 +1,6 @@
-#define RGB_LED_RED_GPIO 27
+#define RGB_LED_RED_GPIO 26
 #define RGB_LED_GREEN_GPIO 25
-#define RGB_LED_BLUE_GPIO 32
+#define RGB_LED_BLUE_GPIO 33
 
 // MFRC522 SPI wiring
 #define RFID_SDA_GPIO 5
@@ -18,3 +18,9 @@
 // OLED
 #define OLED_I2C_SDA_GPIO 23
 #define OLED_I2C_SCL_GPIO 22
+
+// Servo control signal; power servo from external 5V supply with shared GND.
+#define SERVO_SIGNAL_GPIO 27
+
+// Debug button between GPIO and GND; requests servo open.
+#define BUTTON_GPIO 32

@@ -9,6 +9,16 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 4.0.1
+  espressif/cjson:
+    component_hash: e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.7.19~2
   espressif/mqtt:
     component_hash: fb18bc3b65aa8c94693a9811ffc322cca8a65d92d5ec84983d3e385080e3969c
     dependencies:
@@ -49,8 +59,9 @@ dependencies:
     version: 1.2.7
 direct_dependencies:
 - abobija/rc522
+- espressif/cjson
 - espressif/mqtt
 - k0i05/esp_ssd1306
-manifest_hash: ea682b5945fd267e050f9b2f5b75d06556b26c87931bbd0e49dc2af6081365f3
+manifest_hash: 509b32a2b0260dd3d100f8b3c58985a8a521e2089cef442073c69bee11487425
 target: esp32
 version: 3.0.0

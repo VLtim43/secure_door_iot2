@@ -2,3 +2,4 @@ dependencies:
   espressif/mqtt: "^1.1.0"
   abobija/rc522: "^4.0.1"
   k0i05/esp_ssd1306: "^1.2.7"
+  espressif/cjson: "^1.7.19"
