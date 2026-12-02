@@ -1,8 +1,7 @@
 #include "rfid.h"
 
 #include "config/pins.h"
-#include "display/led/rgb_led.h"
-#include "door_controller.h"
+#include "controller/controller.h"
 #include "driver/rc522_spi.h"
 #include "esp_log.h"
 #include "rc522.h"
@@ -26,25 +25,29 @@ static rc522_spi_config_t driver_config = {
     .rst_io_num = RFID_RST_GPIO,
 };
 
+// scanner function
 static void on_picc_state_changed(void* arg, esp_event_base_t base,
                                   int32_t event_id, void* data) {
   rc522_picc_state_changed_event_t* event = data;
+
+  // Card was removed.
   if (event->picc->state == RC522_PICC_STATE_IDLE &&
       event->old_state >= RC522_PICC_STATE_ACTIVE) {
-    rgb_led_set_color(RGB_LED_COLOR_OFF);
+    controller_card_removed();
     ESP_LOGI(TAG, "Card removed");
     return;
   }
 
+  // if there is not card return
   if (event->picc->state != RC522_PICC_STATE_ACTIVE) {
     return;
   }
 
   char uid[RC522_PICC_UID_STR_BUFFER_SIZE_MAX];
+
   if (rc522_picc_uid_to_str(&event->picc->uid, uid, sizeof(uid)) == ESP_OK) {
     ESP_LOGI(TAG, "Card UID: %s", uid);
-    door_controller_card_read(uid);
-    rgb_led_set_color(RGB_LED_COLOR_BLUE);
+    controller_card_read(uid);
   }
 }
 

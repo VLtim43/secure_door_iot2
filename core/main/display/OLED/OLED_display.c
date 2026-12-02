@@ -4,36 +4,34 @@
 #include "driver/i2c_master.h"
 #include "esp_err.h"
 #include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "qrcodegen.h"
 #include "ssd1306.h"
 
 static const char* TAG = "OLED";
 static ssd1306_handle_t s_display_handle;
 
-// void oled_display_show_text(const char* text) {
-//   if (s_display_handle == NULL || text == NULL) {
-//     return;
-//   }
+void oled_display_show_text(const char* text) {
+  if (s_display_handle == NULL || text == NULL) {
+    return;
+  }
 
-//   ESP_ERROR_CHECK(ssd1306_clear_display(s_display_handle, false));
-//   for (unsigned page = 0; page < 8 && *text != '\0'; page++) {
-//     char line[17];
-//     unsigned length = 0;
-//     while (length < sizeof(line) - 1 && *text != '\0' && *text != '\n') {
-//       line[length++] = *text++;
-//     }
-//     line[length] = '\0';
-//     if (*text == '\n') {
-//       text++;
-//     }
-//     if (length > 0) {
-//       ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, page, line,
-//       false));
-//     }
-//   }
-// }
+  ESP_ERROR_CHECK(ssd1306_clear_display(s_display_handle, false));
+  for (unsigned page = 0; page < 8 && *text != '\0'; page++) {
+    char line[17];
+    unsigned length = 0;
+    while (length < sizeof(line) - 1 && *text != '\0' && *text != '\n') {
+      line[length++] = *text++;
+    }
+    line[length] = '\0';
+    if (*text == '\n') {
+      text++;
+    }
+    if (length > 0) {
+      ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, page, line,
+                                           false));
+    }
+  }
+}
 
 void oled_display_qrcode(const char* text) {
   if (s_display_handle == NULL || text == NULL) {
@@ -93,6 +91,4 @@ void oled_display_start(void) {
   ESP_ERROR_CHECK(ssd1306_clear_display(s_display_handle, false));
   ESP_ERROR_CHECK(
       ssd1306_display_text(s_display_handle, 3, "Initializing...", false));
-  vTaskDelay(pdMS_TO_TICKS(1200));
-  oled_display_qrcode("JBSWY3DPEHPK3PXP");
 }

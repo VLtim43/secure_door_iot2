@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "config/pins.h"
+#include "controller/controller.h"
 #include "driver/rmt_rx.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -155,6 +156,7 @@ static void ir_remote_task(void* arg) {
     if (digit >= 0) {
       ESP_LOGI(TAG, "code: 0x%08lX, number: %d", (unsigned long)raw_code,
                digit);
+      controller_ir_digit(digit);
     } else {
       ESP_LOGI(TAG, "code: 0x%08lX, number: unknown",
                (unsigned long)raw_code);
