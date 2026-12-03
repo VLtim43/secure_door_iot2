@@ -32,6 +32,7 @@ resource "aws_iam_role_policy" "card_read_publish" {
       Resource = [
         "arn:aws:iot:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/decision",
         "arn:aws:iot:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/pairing",
+        "arn:aws:iot:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/pairing-status",
       ]
     }]
   })

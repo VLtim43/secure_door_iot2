@@ -102,8 +102,8 @@ class _TOTPpageState extends State<TOTPpage> {
   Future<void> confirm() async {
     if (deviceId == null || isSending) return;
     final code = codeController.text.trim().toUpperCase();
-    if (!RegExp(r'^[A-Z2-7]{20}$').hasMatch(code)) {
-      setState(() => status = 'Enter the 20-character code from the door.');
+    if (!RegExp(r'^[A-Z2-7]{10}$').hasMatch(code)) {
+      setState(() => status = 'Enter the 10-character code from the door.');
       return;
     }
 
@@ -179,6 +179,45 @@ class _TOTPpageState extends State<TOTPpage> {
     }
   }
 
+  // Remove the confirmed pairing from backend and secure storage.
+  Future<void> resetSync() async {
+    if (deviceId == null || isSending) return;
+    setState(() {
+      isSending = true;
+      status = null;
+    });
+    try {
+      final key = await storage.read(key: 'pairing_shared_key');
+      if (key == null) {
+        if (mounted) setState(() => status = 'Saved key not found.');
+        return;
+      }
+      final response = await http
+          .post(
+            Uri.parse(pairingUrl).resolve('unpair'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'device_id': deviceId, 'code': key}),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (!mounted) return;
+      if (response.statusCode != 200) {
+        setState(() => status = 'Reset failed (${response.statusCode}).');
+        return;
+      }
+      await storage.delete(key: 'pairing_shared_key');
+      if (!mounted) return;
+      setState(() {
+        isSynced = false;
+        status = 'Sync reset. Press Sync for a new code.';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => status = 'Could not reset sync. Try again.');
+    } finally {
+      if (mounted) setState(() => isSending = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Center(
@@ -187,6 +226,11 @@ class _TOTPpageState extends State<TOTPpage> {
         children: [
           if (!isReady && status == null) const CircularProgressIndicator(),
           if (isReady && isSynced) const Text('Synced'),
+          if (isReady && isSynced)
+            TextButton(
+              onPressed: isSending ? null : resetSync,
+              child: Text(isSending ? 'Resetting…' : 'Reset sync'),
+            ),
           if (isReady && !isSynced && !isEnteringCode)
             ElevatedButton(
               onPressed: isSending ? null : sync,
@@ -198,7 +242,7 @@ class _TOTPpageState extends State<TOTPpage> {
               child: TextField(
                 controller: codeController,
                 textCapitalization: TextCapitalization.characters,
-                maxLength: 20,
+                maxLength: 10,
                 decoration: const InputDecoration(labelText: 'Code on door'),
                 onSubmitted: (_) => confirm(),
               ),

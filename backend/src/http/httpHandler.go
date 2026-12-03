@@ -17,10 +17,12 @@ type PairingStore interface {
 	Start(context.Context, string, string, string) error
 	Confirm(context.Context, string, string) error
 	Cancel(context.Context, string) error
+	Unpair(context.Context, string, string) error
 }
 
 var deviceIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
-var codePattern = regexp.MustCompile(`^[A-Z2-7]{20}$`)
+var codePattern = regexp.MustCompile(`^[A-Z2-7]{10}$`)
+var savedKeyPattern = regexp.MustCompile(`^[A-Z2-7]{10}$|^[A-Z2-7]{20}$`)
 
 // HandleRequest routes the two HTTP steps: start pairing and confirm the code.
 func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, store PairingStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
@@ -31,9 +33,11 @@ func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest,
 	case "/":
 		return startPairing(ctx, request, thingName, store, publish)
 	case "/confirm":
-		return confirmPairing(ctx, request, store)
+		return confirmPairing(ctx, request, thingName, store, publish)
 	case "/cancel":
 		return cancelPairing(ctx, request, store)
+	case "/unpair":
+		return unpair(ctx, request, store)
 	default:
 		return response(404, `{"error":"not found"}`)
 	}
@@ -78,7 +82,7 @@ func startPairing(ctx context.Context, request events.LambdaFunctionURLRequest, 
 }
 
 // confirmPairing checks the entered code and makes the shared key permanent.
-func confirmPairing(ctx context.Context, request events.LambdaFunctionURLRequest, store PairingStore) events.LambdaFunctionURLResponse {
+func confirmPairing(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, store PairingStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	var input struct {
 		DeviceID string `json:"device_id"`
 		Code     string `json:"code"`
@@ -93,6 +97,18 @@ func confirmPairing(ctx context.Context, request events.LambdaFunctionURLRequest
 		}
 		log.Printf("confirm pairing: %v", err)
 		return response(500, `{"error":"could not confirm pairing"}`)
+	}
+	// Display feedback is best-effort; the DynamoDB confirmation is final.
+	payload, err := json.Marshal(struct {
+		Status string `json:"status"`
+		Code   string `json:"code"`
+	}{Status: "synced", Code: input.Code})
+	if err != nil {
+		log.Printf("encode pairing status: %v", err)
+		return response(200, `{"status":"synced"}`)
+	}
+	if err := publish(ctx, "doors/"+thingName+"/pairing-status", payload); err != nil {
+		log.Printf("publish pairing status: %v", err)
 	}
 	return response(200, `{"status":"synced"}`)
 }
@@ -115,6 +131,26 @@ func cancelPairing(ctx context.Context, request events.LambdaFunctionURLRequest,
 	return response(200, `{"status":"cancelled"}`)
 }
 
+// unpair removes a confirmed key so the same device can request a new one.
+func unpair(ctx context.Context, request events.LambdaFunctionURLRequest, store PairingStore) events.LambdaFunctionURLResponse {
+	var input struct {
+		DeviceID string `json:"device_id"`
+		Code     string `json:"code"`
+	}
+	if err := decodeBody(request, &input); err != nil ||
+		!deviceIDPattern.MatchString(input.DeviceID) || !savedKeyPattern.MatchString(input.Code) {
+		return response(400, `{"error":"invalid device_id or code"}`)
+	}
+	if err := store.Unpair(ctx, input.DeviceID, input.Code); err != nil {
+		if errors.Is(err, ErrPairingNotConfirmed) {
+			return response(409, `{"error":"confirmed pairing not found or key does not match"}`)
+		}
+		log.Printf("unpair device: %v", err)
+		return response(500, `{"error":"could not unpair device"}`)
+	}
+	return response(200, `{"status":"unpaired"}`)
+}
+
 // decodeBody parses the JSON body from a Lambda Function URL request.
 func decodeBody(request events.LambdaFunctionURLRequest, target any) error {
 	body := []byte(request.Body)
@@ -128,13 +164,13 @@ func decodeBody(request events.LambdaFunctionURLRequest, target any) error {
 	return json.Unmarshal(body, target)
 }
 
-// generateKey creates a 20-character uppercase Base32 key for the ESP32 QR.
+// generateKey creates a 10-character uppercase Base32 demo key for the ESP32 QR.
 func generateKey() (string, error) {
-	var random [13]byte
+	var random [7]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return "", err
 	}
-	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(random[:])[:20], nil
+	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(random[:])[:10], nil
 }
 
 // response builds a JSON HTTP response for the Lambda Function URL.

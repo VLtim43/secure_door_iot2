@@ -38,6 +38,7 @@ typedef enum {
   EVENT_ACCESS_GRANTED,
   EVENT_SERVO_STATE,
   EVENT_DECISION,
+  EVENT_PAIRING_SYNCED,
   EVENT_MQTT_STATUS,
 } event_type_t;
 
@@ -46,6 +47,7 @@ typedef struct {
   char uid[64];
   int digit;
   char qr_text[64];
+  char pairing_code[QR_MAX_TEXT_LENGTH + 1];
   servo_event_t servo_event;
   int seconds;
   char decision_payload[DECISION_PAYLOAD_SIZE];
@@ -65,6 +67,8 @@ static QueueHandle_t events;
 static int64_t error_feedback_until_us;
 static int64_t qr_until_us;
 static char active_qr_text[QR_MAX_TEXT_LENGTH + 1];
+static int64_t pairing_expires_us;
+static char last_pairing_code[QR_MAX_TEXT_LENGTH + 1];
 
 static void show_main(const char* text) {
   qr_until_us = 0;
@@ -95,6 +99,15 @@ static void clear_expired_qr(void) {
   }
 
   show_main("Initializing...");
+}
+
+static void clear_expired_pairing(void) {
+  if (!pairing_expires_us || esp_timer_get_time() < pairing_expires_us) {
+    return;
+  }
+
+  pairing_expires_us = 0;
+  memset(last_pairing_code, 0, sizeof(last_pairing_code));
 }
 
 static void debug_button_task(void* arg) {
@@ -242,6 +255,35 @@ static void on_mqtt_pairing(const char* payload, size_t length) {
   cJSON_Delete(message);
 }
 
+// Queue a confirmed pairing only when the message contains a valid code.
+static void on_mqtt_pairing_status(const char* payload, size_t length) {
+  if (length == 0 || length > DECISION_PAYLOAD_SIZE) {
+    ESP_LOGW(TAG, "Invalid pairing status length");
+    return;
+  }
+
+  cJSON* message = cJSON_ParseWithLength(payload, length);
+  if (!message) {
+    ESP_LOGW(TAG, "Invalid pairing status JSON");
+    return;
+  }
+
+  const cJSON* status = cJSON_GetObjectItemCaseSensitive(message, "status");
+  const cJSON* code = cJSON_GetObjectItemCaseSensitive(message, "code");
+  if (!cJSON_IsString(status) || !status->valuestring ||
+      strcmp(status->valuestring, "synced") != 0 || !cJSON_IsString(code) ||
+      !code->valuestring || !qr_text_is_valid(code->valuestring)) {
+    ESP_LOGW(TAG, "Invalid pairing status");
+    cJSON_Delete(message);
+    return;
+  }
+
+  controller_event_t event = {.type = EVENT_PAIRING_SYNCED};
+  strlcpy(event.pairing_code, code->valuestring, sizeof(event.pairing_code));
+  send_event(&event);
+  cJSON_Delete(message);
+}
+
 static void show_qr_for_seconds(const char* text, int seconds) {
   if (!qr_text_is_valid(text)) {
     ESP_LOGW(TAG, "QR text must be 1-20 uppercase letters or digits");
@@ -250,6 +292,8 @@ static void show_qr_for_seconds(const char* text, int seconds) {
 
   error_feedback_until_us = 0;
   strlcpy(active_qr_text, text, sizeof(active_qr_text));
+  strlcpy(last_pairing_code, text, sizeof(last_pairing_code));
+  pairing_expires_us = esp_timer_get_time() + 120000000;
   oled_display_qrcode(text);
   qr_until_us = esp_timer_get_time() + (int64_t)seconds * 1000000;
 }
@@ -383,18 +427,21 @@ static void controller_task(void* arg) {
 
   while (true) {
     if (xQueueReceive(events, &event,
-                       pending.active || error_feedback_until_us || qr_until_us
+                        pending.active || error_feedback_until_us || qr_until_us ||
+                                pairing_expires_us
                           ? pdMS_TO_TICKS(100)
                           : portMAX_DELAY) !=
         pdTRUE) {
       check_card_timeout(&pending);
       clear_expired_error();
       clear_expired_qr();
+      clear_expired_pairing();
       continue;
     }
     check_card_timeout(&pending);
     clear_expired_error();
     clear_expired_qr();
+    clear_expired_pairing();
     switch (event.type) {
       case EVENT_CARD_READ:
         ESP_LOGI(TAG, "Card read: %s", event.uid);
@@ -427,6 +474,16 @@ static void controller_task(void* arg) {
       case EVENT_DECISION:
         handle_decision(&event, &pending);
         break;
+      case EVENT_PAIRING_SYNCED:
+        if (!pairing_expires_us ||
+            strcmp(event.pairing_code, last_pairing_code) != 0) {
+          ESP_LOGW(TAG, "Ignoring unmatched pairing status");
+          break;
+        }
+        pairing_expires_us = 0;
+        memset(last_pairing_code, 0, sizeof(last_pairing_code));
+        show_main("Device synced");
+        break;
       case EVENT_MQTT_STATUS:
         oled_display_set_mqtt_connected(event.mqtt_connected);
         break;
@@ -447,6 +504,8 @@ void controller_start(void) {
   configASSERT(events);
   configASSERT(mqtt_register_topic_handler("decision", on_mqtt_decision));
   configASSERT(mqtt_register_topic_handler("pairing", on_mqtt_pairing));
+  configASSERT(
+      mqtt_register_topic_handler("pairing-status", on_mqtt_pairing_status));
   servo_set_event_callback(on_servo_event);
   configASSERT(xTaskCreate(controller_task, "controller", 4096, NULL, 5,
                            NULL) == pdPASS);

@@ -14,6 +14,7 @@ import (
 var ErrPairingExists = errors.New("pairing already active or confirmed")
 var ErrInvalidCode = errors.New("invalid or expired pairing code")
 var ErrPairingNotPending = errors.New("no pending pairing to cancel")
+var ErrPairingNotConfirmed = errors.New("confirmed pairing not found or key does not match")
 
 // DynamoStore keeps pending and confirmed pairings in one DynamoDB table.
 type DynamoStore struct {
@@ -96,6 +97,30 @@ func (store *DynamoStore) Cancel(ctx context.Context, deviceID string) error {
 	var notPending *types.ConditionalCheckFailedException
 	if errors.As(err, &notPending) {
 		return ErrPairingNotPending
+	}
+	return err
+}
+
+// Unpair removes a confirmed pairing only when its saved key matches.
+func (store *DynamoStore) Unpair(ctx context.Context, deviceID, code string) error {
+	_, err := store.Client.DeleteItem(ctx, &dynamodb.DeleteItemInput{
+		TableName: aws.String(store.TableName),
+		Key: map[string]types.AttributeValue{
+			"device_id": &types.AttributeValueMemberS{Value: deviceID},
+		},
+		ConditionExpression: aws.String("#status = :confirmed AND #key = :code"),
+		ExpressionAttributeNames: map[string]string{
+			"#status": "status",
+			"#key":    "shared_key",
+		},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":confirmed": &types.AttributeValueMemberS{Value: "confirmed"},
+			":code":      &types.AttributeValueMemberS{Value: code},
+		},
+	})
+	var notConfirmed *types.ConditionalCheckFailedException
+	if errors.As(err, &notConfirmed) {
+		return ErrPairingNotConfirmed
 	}
 	return err
 }

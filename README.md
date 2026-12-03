@@ -54,7 +54,11 @@ After reading the code on the door, confirm with `POST /confirm` and
 `{"device_id":"...","code":"..."}`. To void a pending code, send
 `POST /cancel` with `{"device_id":"..."}`. Anyone with the URL can trigger a pairing
 QR; this needs access control before using shared keys for door access.
+To replace a confirmed key, `POST /unpair` with its `device_id` and saved `code`,
+then start pairing again.
 The response confirms publication to AWS IoT, not delivery to ESP32. After
 flashing the updated firmware, ESP32 subscribes to the `pairing` topic and
 shows the received code as a QR for 30 seconds. IR RIGHT shows the text code;
-IR LEFT returns to QR.
+IR LEFT returns to QR. The current 10-character key is for demonstration only,
+not a strong long-term shared secret. After confirmation, Lambda publishes a
+pairing status message; ESP32 shows "Device synced" when its code matches.
