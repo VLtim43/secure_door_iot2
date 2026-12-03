@@ -43,7 +43,7 @@ func main() {
 		}
 		return len(result.Item) > 0, nil
 	}
-	// publish sends a decision back to the ESP32 through AWS IoT.
+	// publish sends messages to the ESP32 through AWS IoT.
 	publish := func(ctx context.Context, topic string, payload []byte) error {
 		_, err := iotClient.Publish(ctx, &iotdataplane.PublishInput{
 			Topic:   aws.String(topic),
@@ -73,7 +73,7 @@ func handleEvent(ctx context.Context, event json.RawMessage, allowed func(contex
 		if err := json.Unmarshal(event, &request); err != nil {
 			return nil, err
 		}
-		return httphandler.HandleRequest(request), nil
+		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), publish), nil
 	}
 
 	var card iot.CardRead

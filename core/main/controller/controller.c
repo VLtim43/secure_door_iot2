@@ -219,6 +219,29 @@ static bool qr_text_is_valid(const char* text) {
   return true;
 }
 
+// Queue a valid pairing code for the controller to show as a QR code.
+static void on_mqtt_pairing(const char* payload, size_t length) {
+  if (length == 0 || length > DECISION_PAYLOAD_SIZE) {
+    ESP_LOGW(TAG, "Invalid pairing message length");
+    return;
+  }
+
+  cJSON* message = cJSON_ParseWithLength(payload, length);
+  if (!message) {
+    ESP_LOGW(TAG, "Invalid pairing JSON");
+    return;
+  }
+
+  const cJSON* code = cJSON_GetObjectItemCaseSensitive(message, "code");
+  if (cJSON_IsString(code) && code->valuestring &&
+      qr_text_is_valid(code->valuestring)) {
+    controller_show_qrcode(code->valuestring);
+  } else {
+    ESP_LOGW(TAG, "Invalid pairing code");
+  }
+  cJSON_Delete(message);
+}
+
 static void show_qr_for_seconds(const char* text, int seconds) {
   if (!qr_text_is_valid(text)) {
     ESP_LOGW(TAG, "QR text must be 1-20 uppercase letters or digits");
@@ -423,6 +446,7 @@ void controller_start(void) {
   events = xQueueCreate(8, sizeof(controller_event_t));
   configASSERT(events);
   configASSERT(mqtt_register_topic_handler("decision", on_mqtt_decision));
+  configASSERT(mqtt_register_topic_handler("pairing", on_mqtt_pairing));
   servo_set_event_callback(on_servo_event);
   configASSERT(xTaskCreate(controller_task, "controller", 4096, NULL, 5,
                            NULL) == pdPASS);

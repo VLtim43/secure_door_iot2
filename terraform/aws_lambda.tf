@@ -27,9 +27,12 @@ resource "aws_iam_role_policy" "card_read_publish" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = "iot:Publish"
-      Resource = "arn:aws:iot:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/decision"
+      Effect = "Allow"
+      Action = "iot:Publish"
+      Resource = [
+        "arn:aws:iot:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/decision",
+        "arn:aws:iot:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/pairing",
+      ]
     }]
   })
 }
@@ -91,4 +94,33 @@ resource "aws_lambda_permission" "from_iot" {
   principal      = "iot.amazonaws.com"
   source_arn     = aws_iot_topic_rule.card_read.arn
   source_account = data.aws_caller_identity.current.account_id
+}
+
+resource "aws_lambda_function_url" "pairing" {
+  function_name      = aws_lambda_function.card_read.function_name
+  authorization_type = "NONE"
+}
+
+resource "aws_lambda_permission" "pairing_url_public" {
+  statement_id           = "AllowPublicPairingURL"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.card_read.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+
+  depends_on = [aws_lambda_function_url.pairing]
+}
+
+resource "aws_lambda_permission" "pairing_url_invoke" {
+  statement_id             = "AllowPublicPairingURLInvoke"
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.card_read.function_name
+  principal                = "*"
+  invoked_via_function_url = true
+
+  depends_on = [aws_lambda_function_url.pairing]
+}
+
+output "pairing_url" {
+  value = aws_lambda_function_url.pairing.function_url
 }

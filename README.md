@@ -10,7 +10,6 @@ flowchart LR
     LAMBDA["Lambda (Backend)"]
     DB["DynamoDB (Storage)"]
     API["API Gateway"]
-    AUTH["Cognito"]
 
     ESP -->|Cache| ESP
     ESP -->|MQTTS| IOT
@@ -18,7 +17,6 @@ flowchart LR
     LAMBDA <--> DB
     APP -->|HTTPS| API
     API --> LAMBDA
-    APP <-->|JWT| AUTH
 ```
 
 ## Allowed RFID cards
@@ -36,3 +34,19 @@ aws dynamodb put-item --region us-east-1 \
 
 The Lambda returns `yes` when a UID exists and `no` otherwise. A DynamoDB
 lookup error does not grant access.
+
+## Pairing HTTP trigger
+
+Build the Lambda with `backend/build.sh`, apply Terraform, then get its
+public URL with `terraform -chdir=terraform output -raw pairing_url`.
+Send a request without AWS credentials:
+
+```bash
+curl -X POST "$(terraform -chdir=terraform output -raw pairing_url)"
+```
+
+Anyone with the URL can trigger a pairing QR. This needs access control before
+using the generated key as a long-lived shared secret.
+The response confirms publication to AWS IoT, not delivery to ESP32. After
+flashing the updated firmware, ESP32 subscribes to the `pairing` topic and
+shows the received code as a QR for 30 seconds.
