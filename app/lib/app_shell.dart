@@ -37,8 +37,8 @@ class _AppShellState extends State<AppShell> {
         },
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.door_front_door),
-            label: 'Door',
+            icon: Icon(Icons.password),
+            label: 'TOTP',
           ),
           NavigationDestination(icon: Icon(Icons.history), label: 'Activity'),
           NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),

@@ -1,6 +1,6 @@
 # app
 
-A new Flutter project.
+Set `QR_URL` in `.env` to the full backend `/qr` URL. Then run `flutter run -d linux` from this directory.
 
 ## Getting Started
 
