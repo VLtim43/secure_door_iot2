@@ -19,12 +19,14 @@ flowchart LR
     API --> LAMBDA
 ```
 
-## Allowed RFID cards
+## DynamoDB tables
 
-Terraform creates a DynamoDB table named `secure-door-01-allowed-cards` (or
-`<thing_name>-allowed-cards` if configured differently). Its `RFID_UID` string
-key lists cards allowed to open the door. After deploying the table and Lambda,
-add the initial card:
+| Table | Key | Contents |
+| --- | --- | --- |
+| `secure-door-01-allowed-cards` | `RFID_UID` | Allowed card UIDs |
+| `secure-door-01-pairings` | `device_id` | Pending or confirmed device, door, shared key; pending entries expire after 2 minutes |
+
+Names use the configured `<thing_name>` prefix. After deploying, add the initial card:
 
 ```bash
 aws dynamodb put-item --region us-east-1 \
@@ -42,11 +44,17 @@ public URL with `terraform -chdir=terraform output -raw pairing_url`.
 Send a request without AWS credentials:
 
 ```bash
-curl -X POST "$(terraform -chdir=terraform output -raw pairing_url)"
+DEVICE_ID="$(openssl rand -hex 16)"
+curl -X POST "$(terraform -chdir=terraform output -raw pairing_url)" \
+  -H 'Content-Type: application/json' \
+  -d "{\"device_id\":\"$DEVICE_ID\"}"
 ```
 
-Anyone with the URL can trigger a pairing QR. This needs access control before
-using the generated key as a long-lived shared secret.
+After reading the code on the door, confirm with `POST /confirm` and
+`{"device_id":"...","code":"..."}`. To void a pending code, send
+`POST /cancel` with `{"device_id":"..."}`. Anyone with the URL can trigger a pairing
+QR; this needs access control before using shared keys for door access.
 The response confirms publication to AWS IoT, not delivery to ESP32. After
 flashing the updated firmware, ESP32 subscribes to the `pairing` topic and
-shows the received code as a QR for 30 seconds.
+shows the received code as a QR for 30 seconds. IR RIGHT shows the text code;
+IR LEFT returns to QR.

@@ -256,7 +256,7 @@ static void show_qr_for_seconds(const char* text, int seconds) {
 
 static void show_pairing_text(void) {
   if (!qr_until_us || !active_qr_text[0]) {
-    ESP_LOGI(TAG, "LEFT ignored: pairing display inactive");
+    ESP_LOGI(TAG, "RIGHT ignored: pairing display inactive");
     return;
   }
 
@@ -269,7 +269,7 @@ static void show_pairing_text(void) {
 
 static void show_pairing_qr(void) {
   if (!qr_until_us || !active_qr_text[0]) {
-    ESP_LOGI(TAG, "RIGHT ignored: pairing display inactive");
+    ESP_LOGI(TAG, "LEFT ignored: pairing display inactive");
     return;
   }
 
@@ -409,10 +409,10 @@ static void controller_task(void* arg) {
         ESP_LOGI(TAG, "IR digit: %d", event.digit);
         break;
       case EVENT_IR_LEFT:
-        show_pairing_text();
+        show_pairing_qr();
         break;
       case EVENT_IR_RIGHT:
-        show_pairing_qr();
+        show_pairing_text();
         break;
       case EVENT_SHOW_QRCODE:
         show_qr_for_seconds(event.qr_text, QR_MAX_SECONDS);

@@ -4,25 +4,64 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log"
+	"regexp"
 
 	"github.com/aws/aws-lambda-go/events"
 )
 
-// HandleRequest generates a key and publishes it to the configured door.
-func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
+type PairingStore interface {
+	Start(context.Context, string, string, string) error
+	Confirm(context.Context, string, string) error
+	Cancel(context.Context, string) error
+}
+
+var deviceIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var codePattern = regexp.MustCompile(`^[A-Z2-7]{20}$`)
+
+// HandleRequest routes the two HTTP steps: start pairing and confirm the code.
+func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, store PairingStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	if request.RequestContext.HTTP.Method != "POST" {
 		return response(405, `{"error":"method not allowed"}`)
 	}
+	switch request.RawPath {
+	case "/":
+		return startPairing(ctx, request, thingName, store, publish)
+	case "/confirm":
+		return confirmPairing(ctx, request, store)
+	case "/cancel":
+		return cancelPairing(ctx, request, store)
+	default:
+		return response(404, `{"error":"not found"}`)
+	}
+}
+
+// startPairing saves a temporary key, then publishes it to the door.
+func startPairing(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, store PairingStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	if thingName == "" {
 		return response(500, `{"error":"door not configured"}`)
 	}
 
+	var input struct {
+		DeviceID string `json:"device_id"`
+	}
+	if err := decodeBody(request, &input); err != nil || !deviceIDPattern.MatchString(input.DeviceID) {
+		return response(400, `{"error":"invalid device_id"}`)
+	}
 	key, err := generateKey()
 	if err != nil {
 		log.Printf("generate pairing key: %v", err)
 		return response(500, `{"error":"could not generate key"}`)
+	}
+	if err := store.Start(ctx, input.DeviceID, thingName, key); err != nil {
+		if errors.Is(err, ErrPairingExists) {
+			return response(409, `{"error":"pairing already active or confirmed"}`)
+		}
+		log.Printf("save pairing: %v", err)
+		return response(500, `{"error":"could not save pairing"}`)
 	}
 	payload, err := json.Marshal(struct {
 		Code string `json:"code"`
@@ -36,6 +75,57 @@ func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest,
 		return response(502, `{"error":"could not send key to IoT"}`)
 	}
 	return response(202, `{"status":"sent"}`)
+}
+
+// confirmPairing checks the entered code and makes the shared key permanent.
+func confirmPairing(ctx context.Context, request events.LambdaFunctionURLRequest, store PairingStore) events.LambdaFunctionURLResponse {
+	var input struct {
+		DeviceID string `json:"device_id"`
+		Code     string `json:"code"`
+	}
+	if err := decodeBody(request, &input); err != nil ||
+		!deviceIDPattern.MatchString(input.DeviceID) || !codePattern.MatchString(input.Code) {
+		return response(400, `{"error":"invalid device_id or code"}`)
+	}
+	if err := store.Confirm(ctx, input.DeviceID, input.Code); err != nil {
+		if errors.Is(err, ErrInvalidCode) {
+			return response(400, `{"error":"invalid or expired code"}`)
+		}
+		log.Printf("confirm pairing: %v", err)
+		return response(500, `{"error":"could not confirm pairing"}`)
+	}
+	return response(200, `{"status":"synced"}`)
+}
+
+// cancelPairing invalidates a pending code without touching confirmed keys.
+func cancelPairing(ctx context.Context, request events.LambdaFunctionURLRequest, store PairingStore) events.LambdaFunctionURLResponse {
+	var input struct {
+		DeviceID string `json:"device_id"`
+	}
+	if err := decodeBody(request, &input); err != nil || !deviceIDPattern.MatchString(input.DeviceID) {
+		return response(400, `{"error":"invalid device_id"}`)
+	}
+	if err := store.Cancel(ctx, input.DeviceID); err != nil {
+		if errors.Is(err, ErrPairingNotPending) {
+			return response(409, `{"error":"no pending pairing to cancel"}`)
+		}
+		log.Printf("cancel pairing: %v", err)
+		return response(500, `{"error":"could not cancel pairing"}`)
+	}
+	return response(200, `{"status":"cancelled"}`)
+}
+
+// decodeBody parses the JSON body from a Lambda Function URL request.
+func decodeBody(request events.LambdaFunctionURLRequest, target any) error {
+	body := []byte(request.Body)
+	if request.IsBase64Encoded {
+		decoded, err := base64.StdEncoding.DecodeString(request.Body)
+		if err != nil {
+			return err
+		}
+		body = decoded
+	}
+	return json.Unmarshal(body, target)
 }
 
 // generateKey creates a 20-character uppercase Base32 key for the ESP32 QR.

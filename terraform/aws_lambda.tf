@@ -51,6 +51,20 @@ resource "aws_iam_role_policy" "card_read_lookup" {
   })
 }
 
+resource "aws_iam_role_policy" "pairings" {
+  name = "manage-pairings"
+  role = aws_iam_role.card_read_lambda.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]
+      Resource = aws_dynamodb_table.pairings.arn
+    }]
+  })
+}
+
 resource "aws_lambda_function" "card_read" {
   function_name    = "${var.thing_name}-card-read"
   role             = aws_iam_role.card_read_lambda.arn
@@ -63,9 +77,10 @@ resource "aws_lambda_function" "card_read" {
 
   environment {
     variables = {
-      IOT_ENDPOINT = data.aws_iot_endpoint.mqtt.endpoint_address
-      THING_NAME   = var.thing_name
-      CARDS_TABLE  = aws_dynamodb_table.allowed_cards.name
+      IOT_ENDPOINT   = data.aws_iot_endpoint.mqtt.endpoint_address
+      THING_NAME     = var.thing_name
+      CARDS_TABLE    = aws_dynamodb_table.allowed_cards.name
+      PAIRINGS_TABLE = aws_dynamodb_table.pairings.name
     }
   }
 
@@ -73,6 +88,7 @@ resource "aws_lambda_function" "card_read" {
     aws_iam_role_policy_attachment.card_read_logs,
     aws_iam_role_policy.card_read_publish,
     aws_iam_role_policy.card_read_lookup,
+    aws_iam_role_policy.pairings,
   ]
 }
 
@@ -99,6 +115,12 @@ resource "aws_lambda_permission" "from_iot" {
 resource "aws_lambda_function_url" "pairing" {
   function_name      = aws_lambda_function.card_read.function_name
   authorization_type = "NONE"
+
+  cors {
+    allow_origins = ["*"]
+    allow_methods = ["POST"]
+    allow_headers = ["content-type"]
+  }
 }
 
 resource "aws_lambda_permission" "pairing_url_public" {

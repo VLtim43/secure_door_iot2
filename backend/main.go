@@ -30,6 +30,10 @@ func main() {
 	})
 	cardsClient := dynamodb.NewFromConfig(cfg)
 	tableName := os.Getenv("CARDS_TABLE")
+	pairingStore := &httphandler.DynamoStore{
+		Client:    cardsClient,
+		TableName: os.Getenv("PAIRINGS_TABLE"),
+	}
 
 	// allowed checks whether a card UID exists in the DynamoDB table.
 	allowed := func(ctx context.Context, uid string) (bool, error) {
@@ -55,12 +59,12 @@ func main() {
 
 	// Both IoT rules and HTTP URLs invoke this Lambda with different event shapes.
 	lambda.Start(func(ctx context.Context, event json.RawMessage) (any, error) {
-		return handleEvent(ctx, event, allowed, publish)
+		return handleEvent(ctx, event, allowed, pairingStore, publish)
 	})
 }
 
 // handleEvent routes HTTP requests and IoT card reads to their handlers.
-func handleEvent(ctx context.Context, event json.RawMessage, allowed func(context.Context, string) (bool, error), publish iotPublisher) (any, error) {
+func handleEvent(ctx context.Context, event json.RawMessage, allowed func(context.Context, string) (bool, error), store httphandler.PairingStore, publish iotPublisher) (any, error) {
 	var envelope struct {
 		RequestContext json.RawMessage `json:"requestContext"`
 	}
@@ -73,7 +77,7 @@ func handleEvent(ctx context.Context, event json.RawMessage, allowed func(contex
 		if err := json.Unmarshal(event, &request); err != nil {
 			return nil, err
 		}
-		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), publish), nil
+		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), store, publish), nil
 	}
 
 	var card iot.CardRead
