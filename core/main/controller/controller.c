@@ -33,6 +33,8 @@ typedef enum {
   EVENT_CARD_READ,
   EVENT_CARD_REMOVED,
   EVENT_IR_DIGIT,
+  EVENT_IR_LEFT,
+  EVENT_IR_RIGHT,
   EVENT_SHOW_QRCODE,
   EVENT_ACCESS_GRANTED,
   EVENT_SERVO_STATE,
@@ -66,10 +68,12 @@ static QueueHandle_t events;
 // Only the controller task reads or writes this deadline.
 static int64_t error_feedback_until_us;
 static int64_t qr_until_us;
+static char active_qr_text[QR_MAX_TEXT_LENGTH + 1];
 static char last_qr_request_id[33];
 
 static void show_main(const char* text) {
   qr_until_us = 0;
+  memset(active_qr_text, 0, sizeof(active_qr_text));
   oled_display_show_text(text);
 }
 
@@ -155,6 +159,16 @@ void controller_ir_digit(int digit) {
   send_event(&event);
 }
 
+void controller_ir_left(void) {
+  controller_event_t event = {.type = EVENT_IR_LEFT};
+  send_event(&event);
+}
+
+void controller_ir_right(void) {
+  controller_event_t event = {.type = EVENT_IR_RIGHT};
+  send_event(&event);
+}
+
 void controller_show_qrcode(const char* text) {
   if (!text) {
     return;
@@ -231,8 +245,31 @@ static void show_qr_for_seconds(const char* text, int seconds) {
   }
 
   error_feedback_until_us = 0;
+  strlcpy(active_qr_text, text, sizeof(active_qr_text));
   oled_display_qrcode(text);
   qr_until_us = esp_timer_get_time() + (int64_t)seconds * 1000000;
+}
+
+static void show_pairing_text(void) {
+  if (!qr_until_us || !active_qr_text[0]) {
+    ESP_LOGI(TAG, "LEFT ignored: pairing display inactive");
+    return;
+  }
+
+  char display_text[sizeof(active_qr_text) + 16];
+  snprintf(display_text, sizeof(display_text), "Pairing code:\n%s",
+           active_qr_text);
+  // Do not call show_main(): it would end the pairing display.
+  oled_display_show_text(display_text);
+}
+
+static void show_pairing_qr(void) {
+  if (!qr_until_us || !active_qr_text[0]) {
+    ESP_LOGI(TAG, "RIGHT ignored: pairing display inactive");
+    return;
+  }
+
+  oled_display_qrcode(active_qr_text);
 }
 
 static void handle_qr_request(const controller_event_t* event) {
@@ -396,6 +433,12 @@ static void controller_task(void* arg) {
         break;
       case EVENT_IR_DIGIT:
         ESP_LOGI(TAG, "IR digit: %d", event.digit);
+        break;
+      case EVENT_IR_LEFT:
+        show_pairing_text();
+        break;
+      case EVENT_IR_RIGHT:
+        show_pairing_qr();
         break;
       case EVENT_SHOW_QRCODE:
         show_qr_for_seconds(event.qr_text, QR_MAX_SECONDS);

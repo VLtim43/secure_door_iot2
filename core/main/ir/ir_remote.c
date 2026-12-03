@@ -5,6 +5,7 @@
 
 #include "config/pins.h"
 #include "controller/controller.h"
+#include "driver/gpio.h"
 #include "driver/rmt_rx.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -46,6 +47,27 @@ static int ir_remote_digit(uint32_t code) {
   }
 
   return -1;
+}
+
+static const char* ir_remote_key_name(uint32_t code) {
+  switch (code) {
+    case IR_CODE_STAR:
+      return "STAR";
+    case IR_CODE_HASH:
+      return "HASH";
+    case IR_CODE_UP:
+      return "UP";
+    case IR_CODE_LEFT:
+      return "LEFT";
+    case IR_CODE_DOWN:
+      return "DOWN";
+    case IR_CODE_RIGHT:
+      return "RIGHT";
+    case IR_CODE_OK:
+      return "OK";
+    default:
+      return "UNKNOWN";
+  }
 }
 
 // NEC timings vary slightly in practice, so decoding uses tolerance windows.
@@ -105,7 +127,9 @@ static bool ir_remote_parse_nec(const rmt_symbol_word_t* symbols,
     return false;
   }
 
-  *raw_code = code;
+  // RMT assembles bytes in transmission order (LSB-first per NEC byte).
+  // Reverse byte order to match IRremoteESP8266's displayed 0x00FFxxxx codes.
+  *raw_code = __builtin_bswap32(code);
   return true;
 }
 
@@ -134,9 +158,11 @@ static void ir_remote_task(void* arg) {
   QueueHandle_t rx_queue = xQueueCreate(4, sizeof(ir_rx_event_t));
   configASSERT(rx_queue);
   ESP_ERROR_CHECK(rmt_new_rx_channel(&rx_config, &rx_channel));
+  ESP_ERROR_CHECK(gpio_set_pull_mode(IR_RECEIVER_GPIO, GPIO_PULLUP_ONLY));
   ESP_ERROR_CHECK(rmt_rx_register_event_callbacks(rx_channel, &callbacks,
                                                   rx_queue));
   ESP_ERROR_CHECK(rmt_enable(rx_channel));
+  ESP_LOGI(TAG, "IR receiver ready on GPIO%d", IR_RECEIVER_GPIO);
 
   while (true) {
     ir_rx_event_t event;
@@ -148,18 +174,29 @@ static void ir_remote_task(void* arg) {
       continue;
     }
 
+    ESP_LOGI(TAG, "IR capture: %u symbols", (unsigned)event.num_symbols);
     if (!ir_remote_parse_nec(s_ir_symbols, event.num_symbols, &raw_code)) {
+      if (event.num_symbols >= 33) {
+        ESP_LOGW(TAG, "NEC decode failed: first mark=%u space=%u us",
+                 (unsigned)s_ir_symbols[0].duration0,
+                 (unsigned)s_ir_symbols[0].duration1);
+      }
       continue;
     }
 
     int digit = ir_remote_digit(raw_code);
     if (digit >= 0) {
-      ESP_LOGI(TAG, "code: 0x%08lX, number: %d", (unsigned long)raw_code,
-               digit);
+      ESP_LOGI(TAG, "key=%d raw=0x%08lX", digit, (unsigned long)raw_code);
       controller_ir_digit(digit);
-    } else {
-      ESP_LOGI(TAG, "code: 0x%08lX, number: unknown",
-               (unsigned long)raw_code);
+      continue;
+    }
+
+    ESP_LOGI(TAG, "key=%s raw=0x%08lX", ir_remote_key_name(raw_code),
+             (unsigned long)raw_code);
+    if (raw_code == IR_CODE_LEFT) {
+      controller_ir_left();
+    } else if (raw_code == IR_CODE_RIGHT) {
+      controller_ir_right();
     }
   }
 }
