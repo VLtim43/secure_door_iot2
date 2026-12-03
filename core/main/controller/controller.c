@@ -20,7 +20,14 @@
 #include "servo/servo.h"
 
 static const char* TAG = "controller";
-enum { CARD_REPLY_TIMEOUT_US = 15000000, DECISION_PAYLOAD_SIZE = 256 };
+enum {
+  CARD_REPLY_TIMEOUT_US = 15000000,
+  ERROR_FEEDBACK_US = 3000000,
+  DECISION_PAYLOAD_SIZE = 256,
+  QR_PAYLOAD_SIZE = 160,
+  QR_MAX_SECONDS = 30,
+  QR_MAX_TEXT_LENGTH = 20,
+};
 
 typedef enum {
   EVENT_CARD_READ,
@@ -30,6 +37,8 @@ typedef enum {
   EVENT_ACCESS_GRANTED,
   EVENT_SERVO_STATE,
   EVENT_DECISION,
+  EVENT_MQTT_STATUS,
+  EVENT_QR_REQUEST,
 } event_type_t;
 
 typedef struct {
@@ -41,6 +50,9 @@ typedef struct {
   int seconds;
   char decision_payload[DECISION_PAYLOAD_SIZE];
   size_t decision_length;
+  bool mqtt_connected;
+  char qr_payload[QR_PAYLOAD_SIZE];
+  size_t qr_payload_length;
 } controller_event_t;
 
 typedef struct {
@@ -51,6 +63,40 @@ typedef struct {
 } pending_request_t;
 
 static QueueHandle_t events;
+// Only the controller task reads or writes this deadline.
+static int64_t error_feedback_until_us;
+static int64_t qr_until_us;
+static char last_qr_request_id[33];
+
+static void show_main(const char* text) {
+  qr_until_us = 0;
+  oled_display_show_text(text);
+}
+
+static void show_error(const char* text) {
+  show_main(text);
+  rgb_led_set_color(RGB_LED_COLOR_RED);
+  error_feedback_until_us = esp_timer_get_time() + ERROR_FEEDBACK_US;
+}
+
+static void clear_expired_error(void) {
+  if (!error_feedback_until_us ||
+      esp_timer_get_time() < error_feedback_until_us) {
+    return;
+  }
+
+  error_feedback_until_us = 0;
+  rgb_led_set_color(RGB_LED_COLOR_OFF);
+  show_main("Initializing...");
+}
+
+static void clear_expired_qr(void) {
+  if (!qr_until_us || esp_timer_get_time() < qr_until_us) {
+    return;
+  }
+
+  show_main("Initializing...");
+}
 
 static void debug_button_task(void* arg) {
   (void)arg;
@@ -128,6 +174,14 @@ void controller_access_granted(void) {
   send_event(&event);
 }
 
+void controller_mqtt_connected(bool connected) {
+  controller_event_t event = {
+      .type = EVENT_MQTT_STATUS,
+      .mqtt_connected = connected,
+  };
+  send_event(&event);
+}
+
 static void on_mqtt_decision(const char* payload, size_t length) {
   if (length == 0 || length > DECISION_PAYLOAD_SIZE) {
     ESP_LOGW(TAG, "Invalid decision length");
@@ -142,6 +196,75 @@ static void on_mqtt_decision(const char* payload, size_t length) {
   send_event(&event);
 }
 
+static void on_mqtt_qr_request(const char* payload, size_t length) {
+  if (length == 0 || length > QR_PAYLOAD_SIZE) {
+    ESP_LOGW(TAG, "Invalid QR request length");
+    return;
+  }
+
+  controller_event_t event = {
+      .type = EVENT_QR_REQUEST,
+      .qr_payload_length = length,
+  };
+  memcpy(event.qr_payload, payload, length);
+  send_event(&event);
+}
+
+static bool qr_text_is_valid(const char* text) {
+  size_t length = strlen(text);
+  if (length == 0 || length > QR_MAX_TEXT_LENGTH) {
+    return false;
+  }
+
+  for (const char* c = text; *c; c++) {
+    if ((*c < 'A' || *c > 'Z') && (*c < '0' || *c > '9')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static void show_qr_for_seconds(const char* text, int seconds) {
+  if (!qr_text_is_valid(text)) {
+    ESP_LOGW(TAG, "QR text must be 1-20 uppercase letters or digits");
+    return;
+  }
+
+  error_feedback_until_us = 0;
+  oled_display_qrcode(text);
+  qr_until_us = esp_timer_get_time() + (int64_t)seconds * 1000000;
+}
+
+static void handle_qr_request(const controller_event_t* event) {
+  cJSON* message =
+      cJSON_ParseWithLength(event->qr_payload, event->qr_payload_length);
+  if (!message) {
+    ESP_LOGW(TAG, "Invalid QR request JSON");
+    return;
+  }
+
+  const cJSON* request_id =
+      cJSON_GetObjectItemCaseSensitive(message, "request_id");
+  const cJSON* text = cJSON_GetObjectItemCaseSensitive(message, "text");
+  const cJSON* ttl = cJSON_GetObjectItemCaseSensitive(message, "ttl_seconds");
+  if (!cJSON_IsString(request_id) || !cJSON_IsString(text) ||
+      !cJSON_IsNumber(ttl) || strlen(request_id->valuestring) == 0 ||
+      strlen(request_id->valuestring) >= sizeof(last_qr_request_id) ||
+      !qr_text_is_valid(text->valuestring) || ttl->valuedouble != ttl->valueint ||
+      ttl->valueint < 1 || ttl->valueint > QR_MAX_SECONDS) {
+    ESP_LOGW(TAG, "Invalid QR request fields");
+    cJSON_Delete(message);
+    return;
+  }
+
+  if (strcmp(last_qr_request_id, request_id->valuestring) != 0) {
+    strlcpy(last_qr_request_id, request_id->valuestring,
+            sizeof(last_qr_request_id));
+    show_qr_for_seconds(text->valuestring, ttl->valueint);
+  }
+  cJSON_Delete(message);
+}
+
 static void check_card_timeout(pending_request_t* pending) {
   if (!pending->active || esp_timer_get_time() < pending->deadline_us) {
     return;
@@ -149,8 +272,7 @@ static void check_card_timeout(pending_request_t* pending) {
 
   pending->active = false;
   ESP_LOGW(TAG, "Card decision timed out");
-  oled_display_show_text("Card timeout");
-  rgb_led_set_color(RGB_LED_COLOR_RED);
+  show_error("Card timeout");
 }
 
 static void request_card_decision(const char* uid, pending_request_t* pending) {
@@ -159,6 +281,7 @@ static void request_card_decision(const char* uid, pending_request_t* pending) {
     return;
   }
 
+  error_feedback_until_us = 0;
   snprintf(pending->request_id, sizeof(pending->request_id), "%08" PRIx32
            "%08" PRIx32, esp_random(), esp_random());
   strlcpy(pending->uid, uid, sizeof(pending->uid));
@@ -167,12 +290,11 @@ static void request_card_decision(const char* uid, pending_request_t* pending) {
   if (mqtt_publish_card_uid(pending->uid, pending->request_id) < 0) {
     pending->active = false;
     ESP_LOGW(TAG, "Card not sent (MQTT offline or outbox full)");
-    oled_display_show_text("Network offline");
-    rgb_led_set_color(RGB_LED_COLOR_RED);
+    show_error("Network offline");
     return;
   }
 
-  oled_display_show_text("Checking card...");
+  show_main("Checking card...");
   rgb_led_set_color(RGB_LED_COLOR_BLUE);
 }
 
@@ -200,13 +322,13 @@ static void handle_decision(const controller_event_t* event,
 
   if (strcmp(decision->valuestring, "yes") == 0) {
     pending->active = false;
-    oled_display_show_text("Access granted");
+    error_feedback_until_us = 0;
+    show_main("Access granted");
     rgb_led_set_color(RGB_LED_COLOR_GREEN);
     controller_access_granted();
   } else if (strcmp(decision->valuestring, "no") == 0) {
     pending->active = false;
-    oled_display_show_text("Access denied");
-    rgb_led_set_color(RGB_LED_COLOR_RED);
+    show_error("Access denied");
   } else {
     ESP_LOGW(TAG, "Unknown card decision");
   }
@@ -226,17 +348,18 @@ static void show_servo_state(const controller_event_t* event) {
   char message[32];
   switch (event->servo_event) {
     case SERVO_EVENT_OPENING:
-      oled_display_show_text("Opening...");
+      error_feedback_until_us = 0;
+      show_main("Opening...");
       break;
     case SERVO_EVENT_COUNTDOWN:
       snprintf(message, sizeof(message), "Closing in:\n%d s", event->seconds);
-      oled_display_show_text(message);
+      show_main(message);
       break;
     case SERVO_EVENT_CLOSING:
-      oled_display_show_text("Closing...");
+      show_main("Closing...");
       break;
     case SERVO_EVENT_CLOSED:
-      oled_display_show_text("Initializing...");
+      show_main("Initializing...");
       rgb_led_set_color(RGB_LED_COLOR_OFF);
       break;
   }
@@ -249,12 +372,18 @@ static void controller_task(void* arg) {
 
   while (true) {
     if (xQueueReceive(events, &event,
-                      pending.active ? pdMS_TO_TICKS(100) : portMAX_DELAY) !=
+                       pending.active || error_feedback_until_us || qr_until_us
+                          ? pdMS_TO_TICKS(100)
+                          : portMAX_DELAY) !=
         pdTRUE) {
       check_card_timeout(&pending);
+      clear_expired_error();
+      clear_expired_qr();
       continue;
     }
     check_card_timeout(&pending);
+    clear_expired_error();
+    clear_expired_qr();
     switch (event.type) {
       case EVENT_CARD_READ:
         ESP_LOGI(TAG, "Card read: %s", event.uid);
@@ -269,7 +398,8 @@ static void controller_task(void* arg) {
         ESP_LOGI(TAG, "IR digit: %d", event.digit);
         break;
       case EVENT_SHOW_QRCODE:
-        oled_display_qrcode(event.qr_text);
+        show_qr_for_seconds(event.qr_text, QR_MAX_SECONDS);
+        memset(event.qr_text, 0, sizeof(event.qr_text));
         break;
       case EVENT_ACCESS_GRANTED:
         servo_request_open();
@@ -279,6 +409,13 @@ static void controller_task(void* arg) {
         break;
       case EVENT_DECISION:
         handle_decision(&event, &pending);
+        break;
+      case EVENT_MQTT_STATUS:
+        oled_display_set_mqtt_connected(event.mqtt_connected);
+        break;
+      case EVENT_QR_REQUEST:
+        handle_qr_request(&event);
+        memset(event.qr_payload, 0, sizeof(event.qr_payload));
         break;
     }
   }
@@ -296,6 +433,7 @@ void controller_start(void) {
   events = xQueueCreate(8, sizeof(controller_event_t));
   configASSERT(events);
   configASSERT(mqtt_register_topic_handler("decision", on_mqtt_decision));
+  configASSERT(mqtt_register_topic_handler("qr/show", on_mqtt_qr_request));
   servo_set_event_callback(on_servo_event);
   configASSERT(xTaskCreate(controller_task, "controller", 4096, NULL, 5,
                            NULL) == pdPASS);

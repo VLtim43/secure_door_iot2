@@ -9,14 +9,37 @@
 
 static const char* TAG = "OLED";
 static ssd1306_handle_t s_display_handle;
+static bool s_mqtt_connected;
+static bool s_qrcode_visible;
+
+enum { OLED_MQTT_ICON_X = 120 };
+
+// SSD1306 page bytes: one byte per vertical column of the 8x8 Wi-Fi icon.
+static const uint8_t WIFI_ICON_8X8[] = {0x04, 0x12, 0x09, 0x65,
+                                       0x65, 0x09, 0x12, 0x04};
+static const uint8_t BLANK_ICON_8X8[8] = {0};
+
+static void oled_display_update_mqtt_icon(void) {
+  const uint8_t* icon = s_mqtt_connected ? WIFI_ICON_8X8 : BLANK_ICON_8X8;
+  ESP_ERROR_CHECK(ssd1306_display_image(s_display_handle, 0,
+                                        OLED_MQTT_ICON_X, icon, 8));
+}
+
+void oled_display_set_mqtt_connected(bool connected) {
+  s_mqtt_connected = connected;
+  if (s_display_handle && !s_qrcode_visible) {
+    oled_display_update_mqtt_icon();
+  }
+}
 
 void oled_display_show_text(const char* text) {
   if (s_display_handle == NULL || text == NULL) {
     return;
   }
 
+  // Main screen: status icon on top row, text on remaining rows.
   ESP_ERROR_CHECK(ssd1306_clear_display(s_display_handle, false));
-  for (unsigned page = 0; page < 8 && *text != '\0'; page++) {
+  for (unsigned page = 1; page < 8 && *text != '\0'; page++) {
     char line[17];
     unsigned length = 0;
     while (length < sizeof(line) - 1 && *text != '\0' && *text != '\n') {
@@ -26,11 +49,13 @@ void oled_display_show_text(const char* text) {
     if (*text == '\n') {
       text++;
     }
-    if (length > 0) {
-      ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, page, line,
-                                           false));
+    if (length) {
+      ESP_ERROR_CHECK(
+          ssd1306_display_text(s_display_handle, page, line, false));
     }
   }
+  oled_display_update_mqtt_icon();
+  s_qrcode_visible = false;
 }
 
 void oled_display_qrcode(const char* text) {
@@ -71,6 +96,7 @@ void oled_display_qrcode(const char* text) {
   }
 
   ESP_ERROR_CHECK(ssd1306_display_pages(s_display_handle));
+  s_qrcode_visible = true;
 }
 
 void oled_display_start(void) {
@@ -88,7 +114,5 @@ void oled_display_start(void) {
   ssd1306_config_t display_config = I2C_SSD1306_128x64_CONFIG_DEFAULT;
   ESP_ERROR_CHECK(ssd1306_init(bus_handle, &display_config, &s_display_handle));
   ESP_LOGI(TAG, "ready on SDA=%d SCL=%d", OLED_I2C_SDA_GPIO, OLED_I2C_SCL_GPIO);
-  ESP_ERROR_CHECK(ssd1306_clear_display(s_display_handle, false));
-  ESP_ERROR_CHECK(
-      ssd1306_display_text(s_display_handle, 3, "Initializing...", false));
+  oled_display_show_text("Initializing...");
 }

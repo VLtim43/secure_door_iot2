@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "controller/controller.h"
 #include "driver/gpio.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -98,6 +99,7 @@ static void handle_incoming_data(esp_mqtt_event_handle_t event) {
     mqtt_message_handler_t handler = incoming_handler;
     incoming_handler = NULL;
     handler(incoming_payload, (size_t)incoming_length);
+    memset(incoming_payload, 0, (size_t)incoming_length);
   }
 }
 
@@ -119,6 +121,7 @@ static void mqtt_event_handler(void* arg, esp_event_base_t base,
                                int32_t event_id, void* data) {
   if (event_id == MQTT_EVENT_CONNECTED) {
     xEventGroupSetBits(mqtt_events, MQTT_CONNECTED);
+    controller_mqtt_connected(true);
     gpio_set_level(STATUS_LED_GPIO, 1);
     ESP_LOGI(TAG, "Connected to AWS IoT");
     for (size_t i = 0; i < topic_handler_count; i++) {
@@ -132,6 +135,7 @@ static void mqtt_event_handler(void* arg, esp_event_base_t base,
   if (event_id == MQTT_EVENT_DISCONNECTED) {
     incoming_handler = NULL;
     xEventGroupClearBits(mqtt_events, MQTT_CONNECTED);
+    controller_mqtt_connected(false);
     gpio_set_level(STATUS_LED_GPIO, 0);
     ESP_LOGW(TAG, "MQTT disconnected; reconnecting automatically");
     return;
