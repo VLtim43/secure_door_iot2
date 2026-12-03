@@ -48,6 +48,31 @@ resource "aws_iam_role_policy" "qr_publish" {
   })
 }
 
+resource "aws_dynamodb_table" "totp_secrets" {
+  name         = "${var.thing_name}-totp-secrets"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "thing_name"
+
+  attribute {
+    name = "thing_name"
+    type = "S"
+  }
+}
+
+resource "aws_iam_role_policy" "totp_secrets_write" {
+  name = "write-totp-secret"
+  role = aws_iam_role.card_read_lambda.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "dynamodb:PutItem"
+      Resource = aws_dynamodb_table.totp_secrets.arn
+    }]
+  })
+}
+
 resource "aws_lambda_function" "card_read" {
   function_name    = "${var.thing_name}-card-read"
   role             = aws_iam_role.card_read_lambda.arn
@@ -60,8 +85,9 @@ resource "aws_lambda_function" "card_read" {
 
   environment {
     variables = {
-      IOT_ENDPOINT = data.aws_iot_endpoint.mqtt.endpoint_address
-      THING_NAME   = var.thing_name
+      IOT_ENDPOINT       = data.aws_iot_endpoint.mqtt.endpoint_address
+      THING_NAME         = var.thing_name
+      TOTP_SECRETS_TABLE = aws_dynamodb_table.totp_secrets.name
     }
   }
 
@@ -69,6 +95,7 @@ resource "aws_lambda_function" "card_read" {
     aws_iam_role_policy_attachment.card_read_logs,
     aws_iam_role_policy.card_read_publish,
     aws_iam_role_policy.qr_publish,
+    aws_iam_role_policy.totp_secrets_write,
   ]
 }
 

@@ -13,6 +13,8 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/iotdataplane"
 )
 
@@ -51,12 +53,13 @@ type QRRequest struct {
 }
 
 type publishFunc func(context.Context, string, []byte) error
+type saveSecretFunc func(context.Context, string, string, string) error
 
 func respond(status int, body string) HTTPResponse {
 	return HTTPResponse{StatusCode: status, Body: body}
 }
 
-func handleQRRequest(ctx context.Context, event Event, publish publishFunc) HTTPResponse {
+func handleQRRequest(ctx context.Context, event Event, publish publishFunc, saveSecret saveSecretFunc) HTTPResponse {
 	if event.RequestContext.HTTP.Method != "POST" || event.RawPath != "/qr" {
 		return respond(404, `{"error":"Use POST /qr"}`)
 	}
@@ -80,6 +83,11 @@ func handleQRRequest(ctx context.Context, event Event, publish publishFunc) HTTP
 	payload, err := json.Marshal(request)
 	if err != nil {
 		return respond(500, `{"error":"Could not encode QR"}`)
+	}
+
+	if err := saveSecret(ctx, thingName, request.RequestID, request.Text); err != nil {
+		log.Printf("Secret storage failed: %v", err)
+		return respond(500, `{"error":"Could not save secret"}`)
 	}
 
 	topic := fmt.Sprintf("doors/%s/qr/show", thingName)
@@ -124,6 +132,11 @@ func main() {
 	iot := iotdataplane.NewFromConfig(cfg, func(o *iotdataplane.Options) {
 		o.BaseEndpoint = aws.String("https://" + os.Getenv("IOT_ENDPOINT"))
 	})
+	db := dynamodb.NewFromConfig(cfg)
+	tableName := os.Getenv("TOTP_SECRETS_TABLE")
+	if tableName == "" {
+		log.Fatal("TOTP_SECRETS_TABLE is not set")
+	}
 
 	publish := func(ctx context.Context, topic string, payload []byte) error {
 		_, err := iot.Publish(ctx, &iotdataplane.PublishInput{
@@ -133,10 +146,21 @@ func main() {
 		})
 		return err
 	}
+	saveSecret := func(ctx context.Context, thingName, requestID, secret string) error {
+		_, err := db.PutItem(ctx, &dynamodb.PutItemInput{
+			TableName: aws.String(tableName),
+			Item: map[string]types.AttributeValue{
+				"thing_name": &types.AttributeValueMemberS{Value: thingName},
+				"request_id": &types.AttributeValueMemberS{Value: requestID},
+				"secret":     &types.AttributeValueMemberS{Value: secret},
+			},
+		})
+		return err
+	}
 
 	lambda.Start(func(ctx context.Context, event Event) (any, error) {
 		if event.Version == "2.0" {
-			return handleQRRequest(ctx, event, publish), nil
+			return handleQRRequest(ctx, event, publish, saveSecret), nil
 		}
 		return nil, handleCardRead(ctx, event.CardRead, publish)
 	})
