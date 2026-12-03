@@ -24,7 +24,6 @@ enum {
   CARD_REPLY_TIMEOUT_US = 15000000,
   ERROR_FEEDBACK_US = 3000000,
   DECISION_PAYLOAD_SIZE = 256,
-  QR_PAYLOAD_SIZE = 160,
   QR_MAX_SECONDS = 30,
   QR_MAX_TEXT_LENGTH = 20,
 };
@@ -40,7 +39,6 @@ typedef enum {
   EVENT_SERVO_STATE,
   EVENT_DECISION,
   EVENT_MQTT_STATUS,
-  EVENT_QR_REQUEST,
 } event_type_t;
 
 typedef struct {
@@ -53,8 +51,6 @@ typedef struct {
   char decision_payload[DECISION_PAYLOAD_SIZE];
   size_t decision_length;
   bool mqtt_connected;
-  char qr_payload[QR_PAYLOAD_SIZE];
-  size_t qr_payload_length;
 } controller_event_t;
 
 typedef struct {
@@ -69,7 +65,6 @@ static QueueHandle_t events;
 static int64_t error_feedback_until_us;
 static int64_t qr_until_us;
 static char active_qr_text[QR_MAX_TEXT_LENGTH + 1];
-static char last_qr_request_id[33];
 
 static void show_main(const char* text) {
   qr_until_us = 0;
@@ -210,20 +205,6 @@ static void on_mqtt_decision(const char* payload, size_t length) {
   send_event(&event);
 }
 
-static void on_mqtt_qr_request(const char* payload, size_t length) {
-  if (length == 0 || length > QR_PAYLOAD_SIZE) {
-    ESP_LOGW(TAG, "Invalid QR request length");
-    return;
-  }
-
-  controller_event_t event = {
-      .type = EVENT_QR_REQUEST,
-      .qr_payload_length = length,
-  };
-  memcpy(event.qr_payload, payload, length);
-  send_event(&event);
-}
-
 static bool qr_text_is_valid(const char* text) {
   size_t length = strlen(text);
   if (length == 0 || length > QR_MAX_TEXT_LENGTH) {
@@ -270,36 +251,6 @@ static void show_pairing_qr(void) {
   }
 
   oled_display_qrcode(active_qr_text);
-}
-
-static void handle_qr_request(const controller_event_t* event) {
-  cJSON* message =
-      cJSON_ParseWithLength(event->qr_payload, event->qr_payload_length);
-  if (!message) {
-    ESP_LOGW(TAG, "Invalid QR request JSON");
-    return;
-  }
-
-  const cJSON* request_id =
-      cJSON_GetObjectItemCaseSensitive(message, "request_id");
-  const cJSON* text = cJSON_GetObjectItemCaseSensitive(message, "text");
-  const cJSON* ttl = cJSON_GetObjectItemCaseSensitive(message, "ttl_seconds");
-  if (!cJSON_IsString(request_id) || !cJSON_IsString(text) ||
-      !cJSON_IsNumber(ttl) || strlen(request_id->valuestring) == 0 ||
-      strlen(request_id->valuestring) >= sizeof(last_qr_request_id) ||
-      !qr_text_is_valid(text->valuestring) || ttl->valuedouble != ttl->valueint ||
-      ttl->valueint < 1 || ttl->valueint > QR_MAX_SECONDS) {
-    ESP_LOGW(TAG, "Invalid QR request fields");
-    cJSON_Delete(message);
-    return;
-  }
-
-  if (strcmp(last_qr_request_id, request_id->valuestring) != 0) {
-    strlcpy(last_qr_request_id, request_id->valuestring,
-            sizeof(last_qr_request_id));
-    show_qr_for_seconds(text->valuestring, ttl->valueint);
-  }
-  cJSON_Delete(message);
 }
 
 static void check_card_timeout(pending_request_t* pending) {
@@ -456,10 +407,6 @@ static void controller_task(void* arg) {
       case EVENT_MQTT_STATUS:
         oled_display_set_mqtt_connected(event.mqtt_connected);
         break;
-      case EVENT_QR_REQUEST:
-        handle_qr_request(&event);
-        memset(event.qr_payload, 0, sizeof(event.qr_payload));
-        break;
     }
   }
 }
@@ -476,7 +423,6 @@ void controller_start(void) {
   events = xQueueCreate(8, sizeof(controller_event_t));
   configASSERT(events);
   configASSERT(mqtt_register_topic_handler("decision", on_mqtt_decision));
-  configASSERT(mqtt_register_topic_handler("qr/show", on_mqtt_qr_request));
   servo_set_event_callback(on_servo_event);
   configASSERT(xTaskCreate(controller_task, "controller", 4096, NULL, 5,
                            NULL) == pdPASS);
