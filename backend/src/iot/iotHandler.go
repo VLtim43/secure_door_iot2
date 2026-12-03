@@ -18,14 +18,19 @@ type Decision struct {
 	Decision  string `json:"decision"`
 }
 
-func HandleCardRead(ctx context.Context, card CardRead, publish func(context.Context, string, []byte) error) error {
+// HandleCardRead checks the card and publishes a yes/no decision to the door.
+func HandleCardRead(ctx context.Context, card CardRead, allowed func(context.Context, string) (bool, error), publish func(context.Context, string, []byte) error) error {
 	if card.UID == "" || card.RequestID == "" || card.ThingName == "" {
 		return fmt.Errorf("missing UID, request ID, or thing name")
 	}
 
+	found, err := allowed(ctx, card.UID)
+	if err != nil {
+		return fmt.Errorf("look up card: %w", err)
+	}
+
 	decision := "no"
-	// Hardcoded accepted UID; later to be replaced by DynamoDB.
-	if card.UID == "21 B2 D6 06" {
+	if found {
 		decision = "yes"
 	}
 

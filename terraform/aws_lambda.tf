@@ -34,6 +34,20 @@ resource "aws_iam_role_policy" "card_read_publish" {
   })
 }
 
+resource "aws_iam_role_policy" "card_read_lookup" {
+  name = "lookup-allowed-cards"
+  role = aws_iam_role.card_read_lambda.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "dynamodb:GetItem"
+      Resource = aws_dynamodb_table.allowed_cards.arn
+    }]
+  })
+}
+
 resource "aws_lambda_function" "card_read" {
   function_name    = "${var.thing_name}-card-read"
   role             = aws_iam_role.card_read_lambda.arn
@@ -46,14 +60,16 @@ resource "aws_lambda_function" "card_read" {
 
   environment {
     variables = {
-      IOT_ENDPOINT       = data.aws_iot_endpoint.mqtt.endpoint_address
-      THING_NAME         = var.thing_name
+      IOT_ENDPOINT = data.aws_iot_endpoint.mqtt.endpoint_address
+      THING_NAME   = var.thing_name
+      CARDS_TABLE  = aws_dynamodb_table.allowed_cards.name
     }
   }
 
   depends_on = [
     aws_iam_role_policy_attachment.card_read_logs,
     aws_iam_role_policy.card_read_publish,
+    aws_iam_role_policy.card_read_lookup,
   ]
 }
 
