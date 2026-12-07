@@ -33,8 +33,8 @@ flowchart LR
 
 ```mermaid
 sequenceDiagram
-    participant App as Flutter App
     participant ESP as ESP32
+    participant App as Flutter App
     participant Backend
     Note over ESP: Double-click shows a one-time code for two minutes
     ESP->>Backend: Announce code over authenticated AWS IoT
