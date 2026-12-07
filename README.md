@@ -43,7 +43,7 @@ sequenceDiagram
     participant Backend
     Note over ESP: Double-click starts two-minute BLE pairing mode
     ESP-->>App: Advertise SecureDoor
-    App->>App: Generate key pair and keep private key
+    Note over App: Generate key pair and keep private key
     App->>ESP: Connect and send public key over BLE
     ESP->>Backend: Forward public key over authenticated IoT
     Note over Backend: Save pending app-to-door link
