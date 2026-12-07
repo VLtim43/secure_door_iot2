@@ -23,10 +23,10 @@ flowchart LR
 
 | Service | Purpose | Provisioning |
 | --- | --- | --- |
-| AWS IoT Core | Authenticated ESP32 MQTT, topics, and RFID rule | Terraform creates the Thing, certificate, policy, and topic rule in `terraform/aws_iot.tf` and `terraform/aws_lambda.tf` |
+| AWS IoT Core | Authenticated ESP32 MQTT, topics, RFID and door-claim rules | Terraform creates the Thing, certificate, policy, and topic rules in `terraform/aws_iot.tf` and `terraform/aws_lambda.tf` |
 | AWS Lambda | One Go backend for RFID events and app HTTP requests | Build ZIP with `backend/build.sh`; Terraform deploys it in `terraform/aws_lambda.tf` |
 | Lambda Function URL | Public HTTPS endpoint for the Flutter app | Terraform attaches it to the Lambda in `terraform/aws_lambda.tf` |
-| DynamoDB | Allowed RFID cards and TOTP pairing records | Terraform creates two on-demand tables in `terraform/aws_dynamodb.tf` and `terraform/aws_pairings.tf` |
+| DynamoDB | Allowed RFID cards, TOTP pairings, and temporary door claims | Terraform creates on-demand tables in `terraform/aws_dynamodb.tf`, `terraform/aws_pairings.tf`, and `terraform/aws_claims.tf` |
 | IAM | Limits Lambda and ESP32 permissions; allows IoT to invoke Lambda | Terraform defines roles, policies, and invocation permissions in `terraform/aws_lambda.tf` and `terraform/aws_iot.tf` |
 
 ## Door claim over Wi-Fi and AWS IoT
@@ -48,9 +48,11 @@ sequenceDiagram
     Backend-->>App: Door added
 ```
 
-Only the ESP32's temporary code display and blinking cyan LED are implemented.
-Sending the code over AWS IoT, backend verification, and app code entry are
-not implemented yet. The door-claim code is separate from the TOTP secret.
+The ESP32 displays the code and sends the same code over AWS IoT. Lambda stores
+one pending, two-minute claim per door; cancellation or expiry closes the window.
+MQTT queueing does not guarantee backend delivery. App code entry, ownership
+checks, and the public-key challenge are not implemented yet. The door-claim
+code is separate from the TOTP secret.
 
 ## TOTP secret sync flow
 
@@ -83,6 +85,7 @@ sequenceDiagram
 | `doors/<door>/decision` | Lambda → ESP32 | Return `yes` or `no` for the matching `request_id` |
 | `doors/<door>/pairing` | Lambda → ESP32 | Display the TOTP-sync secret |
 | `doors/<door>/pairing-status` | Lambda → ESP32 | Confirm TOTP sync on the OLED |
+| `doors/<door>/claim` | ESP32 → Lambda | Announce or cancel the temporary door-claim code |
 
 ## DynamoDB tables
 
@@ -90,6 +93,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `secure-door-01-allowed-cards` | `RFID_UID` | Allowed card UIDs |
 | `secure-door-01-pairings` | `device_id` | Pending or confirmed device, door, shared key; pending entries expire after 2 minutes |
+| `secure-door-01-claims` | `door` | Latest claim code, status, and expiry; cancelled claims stay as short-lived tombstones |
 
 Names use the configured `<thing_name>` prefix. After deploying, add the initial card:
 

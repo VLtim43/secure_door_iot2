@@ -34,6 +34,10 @@ func main() {
 		Client:    cardsClient,
 		TableName: os.Getenv("PAIRINGS_TABLE"),
 	}
+	claimStore := &iot.ClaimStore{
+		Client:    cardsClient,
+		TableName: os.Getenv("CLAIMS_TABLE"),
+	}
 
 	// checks whether a card UID exists in the DynamoDB table.
 	checkCard := func(ctx context.Context, uid string) (bool, error) {
@@ -60,14 +64,15 @@ func main() {
 
 	// Both IoT rules and HTTP URLs invoke this Lambda with different event shapes.
 	lambda.Start(func(ctx context.Context, event json.RawMessage) (any, error) {
-		return handleEvent(ctx, event, checkCard, pairingStore, publish)
+		return handleEvent(ctx, event, checkCard, pairingStore, claimStore, publish)
 	})
 }
 
-// handleEvent routes HTTP requests and IoT card reads to their handlers.
-func handleEvent(ctx context.Context, event json.RawMessage, checkCard func(context.Context, string) (bool, error), store httphandler.PairingStore, publish iotPublisher) (any, error) {
+// handleEvent routes HTTP, IoT claim, and IoT card-read events to their handlers.
+func handleEvent(ctx context.Context, event json.RawMessage, checkCard func(context.Context, string) (bool, error), store httphandler.PairingStore, claims *iot.ClaimStore, publish iotPublisher) (any, error) {
 	var envelope struct {
 		RequestContext json.RawMessage `json:"requestContext"`
+		EventType      string          `json:"event_type"`
 	}
 	if err := json.Unmarshal(event, &envelope); err != nil {
 		return nil, err
@@ -79,6 +84,17 @@ func handleEvent(ctx context.Context, event json.RawMessage, checkCard func(cont
 			return nil, err
 		}
 		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), store, publish), nil
+	}
+
+	if envelope.EventType == "claim" {
+		var claim iot.ClaimEvent
+		if err := json.Unmarshal(event, &claim); err != nil {
+			return nil, err
+		}
+		return nil, iot.HandleClaim(ctx, claim, os.Getenv("THING_NAME"), claims)
+	}
+	if envelope.EventType != "card-read" {
+		return nil, os.ErrInvalid
 	}
 
 	var card iot.CardRead

@@ -66,6 +66,20 @@ resource "aws_iam_role_policy" "pairings" {
   })
 }
 
+resource "aws_iam_role_policy" "claims" {
+  name = "manage-door-claims"
+  role = aws_iam_role.card_read_lambda.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "dynamodb:PutItem"
+      Resource = aws_dynamodb_table.claims.arn
+    }]
+  })
+}
+
 resource "aws_lambda_function" "card_read" {
   function_name    = "${var.thing_name}-card-read"
   role             = aws_iam_role.card_read_lambda.arn
@@ -82,6 +96,7 @@ resource "aws_lambda_function" "card_read" {
       THING_NAME     = var.thing_name
       CARDS_TABLE    = aws_dynamodb_table.allowed_cards.name
       PAIRINGS_TABLE = aws_dynamodb_table.pairings.name
+      CLAIMS_TABLE   = aws_dynamodb_table.claims.name
     }
   }
 
@@ -90,13 +105,14 @@ resource "aws_lambda_function" "card_read" {
     aws_iam_role_policy.card_read_publish,
     aws_iam_role_policy.card_read_lookup,
     aws_iam_role_policy.pairings,
+    aws_iam_role_policy.claims,
   ]
 }
 
 resource "aws_iot_topic_rule" "card_read" {
   name        = "door_card_read"
   enabled     = true
-  sql         = "SELECT *, topic(2) AS thing_name FROM 'doors/${var.thing_name}/card-read'"
+  sql         = "SELECT uid, request_id, topic(2) AS thing_name, 'card-read' AS event_type FROM 'doors/${var.thing_name}/card-read'"
   sql_version = "2016-03-23"
 
   lambda {
@@ -110,6 +126,26 @@ resource "aws_lambda_permission" "from_iot" {
   function_name  = aws_lambda_function.card_read.function_name
   principal      = "iot.amazonaws.com"
   source_arn     = aws_iot_topic_rule.card_read.arn
+  source_account = data.aws_caller_identity.current.account_id
+}
+
+resource "aws_iot_topic_rule" "door_claim" {
+  name        = "door_claim"
+  enabled     = true
+  sql         = "SELECT action, code, issued_at, expires_at, topic(2) AS thing_name, 'claim' AS event_type FROM 'doors/${var.thing_name}/claim'"
+  sql_version = "2016-03-23"
+
+  lambda {
+    function_arn = aws_lambda_function.card_read.arn
+  }
+}
+
+resource "aws_lambda_permission" "claim_from_iot" {
+  statement_id   = "AllowIoTDoorClaim"
+  action         = "lambda:InvokeFunction"
+  function_name  = aws_lambda_function.card_read.function_name
+  principal      = "iot.amazonaws.com"
+  source_arn     = aws_iot_topic_rule.door_claim.arn
   source_account = data.aws_caller_identity.current.account_id
 }
 

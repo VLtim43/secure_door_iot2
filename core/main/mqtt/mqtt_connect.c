@@ -270,3 +270,24 @@ int mqtt_publish_card_uid(const char* uid, const char* request_id) {
   // Queue a QoS 1 event without blocking the RFID scanner on network I/O.
   return esp_mqtt_client_enqueue(client, topic, payload, payload_len, 1, 0, 0);
 }
+
+// Send the displayed code and its window timestamps on the door's claim topic.
+int mqtt_publish_claim(const char* action, const char* code,
+                       long long issued_at, long long expires_at) {
+  if (!client || !mqtt_is_connected() || !action || !code) {
+    return -1;
+  }
+  char topic[96];
+  char payload[160];
+  int topic_len = snprintf(topic, sizeof(topic), "doors/%s/claim", THING_NAME);
+  int payload_len = snprintf(
+      payload, sizeof(payload),
+      "{\"action\":\"%s\",\"code\":\"%s\",\"issued_at\":%lld,"
+      "\"expires_at\":%lld}",
+      action, code, issued_at, expires_at);
+  if (topic_len < 0 || (size_t)topic_len >= sizeof(topic) ||
+      payload_len < 0 || (size_t)payload_len >= sizeof(payload)) {
+    return -1;
+  }
+  return esp_mqtt_client_enqueue(client, topic, payload, payload_len, 1, 0, 0);
+}
