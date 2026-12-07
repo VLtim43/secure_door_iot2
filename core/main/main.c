@@ -22,13 +22,15 @@ static void init_nvs(void) {
 
 void app_main(void) {
   init_nvs();
+
   rgb_led_start();
   oled_display_start();
+  mqtt_start();
+
   servo_start();
   controller_start();
   pairing_ble_init();
   debug_button_start();
   ir_remote_start();
   rfid_start();
-  mqtt_start();
 }

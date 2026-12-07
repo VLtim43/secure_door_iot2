@@ -38,16 +38,19 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant ESP as ESP32
     participant App as Flutter App
+    participant ESP as ESP32
     participant Backend
-    Note over ESP: Double-click starts BLE for two minutes (implemented)
-    ESP-->>App: Advertise SecureDoor (implemented)
-    App->>ESP: Connect and request pairing (planned)
-    ESP->>Backend: Forward app public key (planned)
-    Backend-->>App: Send challenge (planned)
-    App->>Backend: Sign and return challenge (planned)
-    Backend-->>App: Door added (planned)
+    Note over ESP: Double-click starts two-minute BLE pairing mode
+    ESP-->>App: Advertise SecureDoor
+    App->>App: Generate key pair and keep private key
+    App->>ESP: Connect and send public key over BLE
+    ESP->>Backend: Forward public key over authenticated IoT
+    Note over Backend: Save pending app-to-door link
+    Backend-->>App: Send one-time challenge over HTTPS
+    App->>Backend: Sign challenge and return signature
+    Note over Backend: Verify signature and confirm link
+    Backend-->>App: Door added
 ```
 
 Only BLE advertising and the blinking LED are implemented. BLE data exchange
