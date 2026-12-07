@@ -15,7 +15,6 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "mqtt_client.h"
-#include "nvs_flash.h"
 #include "secrets.h"
 
 static const char* TAG = "mqtt_connect";
@@ -151,19 +150,7 @@ static void mqtt_event_handler(void* arg, esp_event_base_t base,
   }
 }
 
-static void init_nvs(void) {
-  esp_err_t err = nvs_flash_init();
-  if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
-      err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-    ESP_ERROR_CHECK(nvs_flash_erase());
-    err = nvs_flash_init();
-  }
-  ESP_ERROR_CHECK(err);
-}
-
 static void connect_wifi(void) {
-  init_nvs();
-
   wifi_events = xEventGroupCreate();
   configASSERT(wifi_events);
 

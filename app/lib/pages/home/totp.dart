@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -40,6 +41,33 @@ class _TOTPpageState extends State<TOTPpage> {
     super.dispose();
   }
 
+  // Log request progress in debug builds without exposing IDs or shared keys.
+  Future<http.Response> postPairing(
+    String path,
+    Map<String, String> payload,
+  ) async {
+    final uri = Uri.parse(pairingUrl).resolve(path);
+    if (kDebugMode) debugPrint('[pairing] POST ${uri.path}: sending');
+    try {
+      final response = await http
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (kDebugMode) {
+        debugPrint('[pairing] POST ${uri.path}: HTTP ${response.statusCode}');
+      }
+      return response;
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('[pairing] POST ${uri.path}: ${error.runtimeType}');
+      }
+      rethrow;
+    }
+  }
+
   // Keep the phone ID and confirmed shared key across app restarts.
   Future<void> loadPairing() async {
     try {
@@ -74,13 +102,7 @@ class _TOTPpageState extends State<TOTPpage> {
     });
 
     try {
-      final response = await http
-          .post(
-            Uri.parse(pairingUrl),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'device_id': deviceId}),
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await postPairing('/', {'device_id': deviceId!});
       if (!mounted) return;
       setState(() {
         isEnteringCode = response.statusCode == 202;
@@ -112,13 +134,10 @@ class _TOTPpageState extends State<TOTPpage> {
       status = null;
     });
     try {
-      final response = await http
-          .post(
-            Uri.parse(pairingUrl).resolve('confirm'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'device_id': deviceId, 'code': code}),
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await postPairing('/confirm', {
+        'device_id': deviceId!,
+        'code': code,
+      });
       if (!mounted) return;
       if (response.statusCode == 200) {
         await storage.write(key: 'pairing_shared_key', value: code);
@@ -152,13 +171,7 @@ class _TOTPpageState extends State<TOTPpage> {
       status = null;
     });
     try {
-      final response = await http
-          .post(
-            Uri.parse(pairingUrl).resolve('cancel'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'device_id': deviceId}),
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await postPairing('/cancel', {'device_id': deviceId!});
       if (!mounted) return;
       if (response.statusCode == 200 || response.statusCode == 409) {
         codeController.clear();
@@ -192,13 +205,10 @@ class _TOTPpageState extends State<TOTPpage> {
         if (mounted) setState(() => status = 'Saved key not found.');
         return;
       }
-      final response = await http
-          .post(
-            Uri.parse(pairingUrl).resolve('unpair'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'device_id': deviceId, 'code': key}),
-          )
-          .timeout(const Duration(seconds: 15));
+      final response = await postPairing('/unpair', {
+        'device_id': deviceId!,
+        'code': key,
+      });
       if (!mounted) return;
       if (response.statusCode != 200) {
         setState(() => status = 'Reset failed (${response.statusCode}).');

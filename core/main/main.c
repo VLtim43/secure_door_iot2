@@ -1,16 +1,33 @@
 #include "controller/controller.h"
+#include "debug_button/debug_button.h"
 #include "display/OLED/OLED_display.h"
 #include "display/led/rgb_led.h"
+#include "esp_err.h"
 #include "ir/ir_remote.h"
 #include "mqtt/mqtt_connect.h"
+#include "nvs_flash.h"
+#include "pairing/pairing_ble.h"
 #include "rfid/rfid.h"
 #include "servo/servo.h"
 
+static void init_nvs(void) {
+  esp_err_t err = nvs_flash_init();
+  if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
+      err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    ESP_ERROR_CHECK(nvs_flash_erase());
+    err = nvs_flash_init();
+  }
+  ESP_ERROR_CHECK(err);
+}
+
 void app_main(void) {
+  init_nvs();
   rgb_led_start();
   oled_display_start();
   servo_start();
   controller_start();
+  pairing_ble_init();
+  debug_button_start();
   ir_remote_start();
   rfid_start();
   mqtt_start();

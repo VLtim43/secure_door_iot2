@@ -11,6 +11,6 @@ void controller_ir_left(void);
 void controller_ir_right(void);
 // Show a pairing QR code for 30 seconds.
 void controller_show_qrcode(const char* text);
-// Post an approval from a future auth method; no caller yet.
+// Queue an access grant, including from the debug button.
 void controller_access_granted(void);
 void controller_mqtt_connected(bool connected);

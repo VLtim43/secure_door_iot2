@@ -19,7 +19,7 @@ flowchart LR
     API --> LAMBDA
 ```
 
-## Pairing sync flow
+## TOTP secret sync flow
 
 ```mermaid
 sequenceDiagram
@@ -33,6 +33,35 @@ sequenceDiagram
     Note over Backend: Verify key, save it and notify ESP32
     Backend-->>App: 200 Synced
 ```
+
+## BLE door pairing flow
+
+```mermaid
+sequenceDiagram
+    participant ESP as ESP32
+    participant App as Flutter App
+    participant Backend
+    Note over ESP: Double-click starts BLE for two minutes (implemented)
+    ESP-->>App: Advertise SecureDoor (implemented)
+    App->>ESP: Connect and request pairing (planned)
+    ESP->>Backend: Forward app public key (planned)
+    Backend-->>App: Send challenge (planned)
+    App->>Backend: Sign and return challenge (planned)
+    Backend-->>App: Door added (planned)
+```
+
+Only BLE advertising and the blinking LED are implemented. BLE data exchange
+and backend door claiming are not implemented yet. Existing `core/sdkconfig`
+files with Bluetooth disabled must enable Bluetooth and NimBLE in ESP-IDF
+menuconfig; `core/sdkconfig.defaults` applies to fresh configurations.
+
+## Debug button
+
+| Clicks | Action |
+| --- | --- |
+| 1 | Request door open |
+| 2 | Blink blue and advertise BLE for two minutes |
+| Hold | |
 
 ## DynamoDB tables
 

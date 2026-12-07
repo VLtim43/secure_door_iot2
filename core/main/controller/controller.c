@@ -6,10 +6,8 @@
 #include <string.h>
 
 #include "cJSON.h"
-#include "config/pins.h"
 #include "display/OLED/OLED_display.h"
 #include "display/led/rgb_led.h"
-#include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -108,34 +106,6 @@ static void clear_expired_pairing(void) {
 
   pairing_expires_us = 0;
   memset(last_pairing_code, 0, sizeof(last_pairing_code));
-}
-
-static void debug_button_task(void* arg) {
-  (void)arg;
-  bool last_sample = false;
-  bool stable_pressed = false;
-  int stable_samples = 0;
-
-  while (true) {
-    // Debug button is active-low.
-    bool pressed = gpio_get_level(BUTTON_GPIO) == 0;
-
-    if (pressed != last_sample) {
-      stable_samples = 0;
-    }
-    last_sample = pressed;
-    if (stable_samples < 2) {
-      stable_samples++;
-    }
-    if (stable_samples >= 2 && pressed != stable_pressed) {
-      stable_pressed = pressed;
-      if (pressed) {
-        // One open request per debounced press; holding button does not repeat.
-        controller_access_granted();
-      }
-    }
-    vTaskDelay(pdMS_TO_TICKS(20));
-  }
 }
 
 static void send_event(const controller_event_t* event) {
@@ -492,14 +462,6 @@ static void controller_task(void* arg) {
 }
 
 void controller_start(void) {
-  gpio_config_t button_config = {
-      .pin_bit_mask = 1ULL << BUTTON_GPIO,
-      .mode = GPIO_MODE_INPUT,
-      .pull_up_en = GPIO_PULLUP_ENABLE,
-      .intr_type = GPIO_INTR_DISABLE,
-  };
-  ESP_ERROR_CHECK(gpio_config(&button_config));
-
   events = xQueueCreate(8, sizeof(controller_event_t));
   configASSERT(events);
   configASSERT(mqtt_register_topic_handler("decision", on_mqtt_decision));
@@ -508,7 +470,5 @@ void controller_start(void) {
       mqtt_register_topic_handler("pairing-status", on_mqtt_pairing_status));
   servo_set_event_callback(on_servo_event);
   configASSERT(xTaskCreate(controller_task, "controller", 4096, NULL, 5,
-                           NULL) == pdPASS);
-  configASSERT(xTaskCreate(debug_button_task, "debug_button", 2048, NULL, 5,
                            NULL) == pdPASS);
 }
