@@ -9,15 +9,25 @@ flowchart LR
     IOT["IoT Core"]
     LAMBDA["Lambda (Backend)"]
     DB["DynamoDB (Storage)"]
-    API["API Gateway"]
+    URL["Lambda Function URL"]
 
     ESP -->|Cache| ESP
     ESP -->|MQTTS| IOT
     IOT <--> LAMBDA
     LAMBDA <--> DB
-    APP -->|HTTPS| API
-    API --> LAMBDA
+    APP -->|HTTPS| URL
+    URL --> LAMBDA
 ```
+
+## AWS services
+
+| Service | Purpose | Provisioning |
+| --- | --- | --- |
+| AWS IoT Core | Authenticated ESP32 MQTT, topics, and RFID rule | Terraform creates the Thing, certificate, policy, and topic rule in `terraform/aws_iot.tf` and `terraform/aws_lambda.tf` |
+| AWS Lambda | One Go backend for RFID events and app HTTP requests | Build ZIP with `backend/build.sh`; Terraform deploys it in `terraform/aws_lambda.tf` |
+| Lambda Function URL | Public HTTPS endpoint for the Flutter app | Terraform attaches it to the Lambda in `terraform/aws_lambda.tf` |
+| DynamoDB | Allowed RFID cards and TOTP pairing records | Terraform creates two on-demand tables in `terraform/aws_dynamodb.tf` and `terraform/aws_pairings.tf` |
+| IAM | Limits Lambda and ESP32 permissions; allows IoT to invoke Lambda | Terraform defines roles, policies, and invocation permissions in `terraform/aws_lambda.tf` and `terraform/aws_iot.tf` |
 
 ## TOTP secret sync flow
 
