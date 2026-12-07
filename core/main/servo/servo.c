@@ -29,22 +29,26 @@ static servo_state_t state = SERVO_CLOSED;
 static int seconds_remaining;
 static servo_event_callback_t event_callback;
 
+// Report a servo state transition to the controller when a callback is set.
 static void notify(servo_event_t event, int seconds) {
   if (event_callback) {
     event_callback(event, seconds);
   }
 }
 
+// Convert a pulse width into LEDC duty for the configured servo PWM period.
 static void set_pulse(int pulse_us) {
   uint32_t duty = ((1U << SERVO_PWM_BITS) * pulse_us) / SERVO_PERIOD_US;
   ESP_ERROR_CHECK(ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty));
   ESP_ERROR_CHECK(ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0));
 }
 
+// Schedule the next non-blocking servo state transition.
 static void start_timer(TickType_t ticks) {
   configASSERT(xTimerChangePeriod(state_timer, ticks, 0) == pdPASS);
 }
 
+// Advance the servo through opening, countdown, closing, and closed states.
 static void on_timer(TimerHandle_t timer) {
   (void)timer;
   xSemaphoreTake(state_lock, portMAX_DELAY);
@@ -79,6 +83,7 @@ static void on_timer(TimerHandle_t timer) {
   xSemaphoreGive(state_lock);
 }
 
+// Open only when closed; ignore duplicate requests during an active cycle.
 void servo_request_open(void) {
   if (!state_lock) {
     return;
@@ -94,10 +99,12 @@ void servo_request_open(void) {
   xSemaphoreGive(state_lock);
 }
 
+// Install the callback used to update controller feedback.
 void servo_set_event_callback(servo_event_callback_t callback) {
   event_callback = callback;
 }
 
+// Configure PWM, the state lock, and the servo state timer.
 void servo_start(void) {
   ledc_timer_config_t timer_config = {
       .speed_mode = LEDC_LOW_SPEED_MODE,

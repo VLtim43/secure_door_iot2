@@ -9,6 +9,7 @@
 #include "rfid/rfid.h"
 #include "servo/servo.h"
 
+// Prepare persistent storage for the ESP-IDF Wi-Fi stack.
 static void init_nvs(void) {
   esp_err_t err = nvs_flash_init();
   if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
@@ -19,6 +20,7 @@ static void init_nvs(void) {
   ESP_ERROR_CHECK(err);
 }
 
+// Start hardware, event handlers, and input tasks before MQTT connects.
 void app_main(void) {
   init_nvs();
 

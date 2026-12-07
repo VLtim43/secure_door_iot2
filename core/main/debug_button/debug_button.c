@@ -17,6 +17,7 @@ enum {
   HOLD_THRESHOLD_US = 700000,
 };
 
+// Debounce GPIO32 and distinguish door-open clicks from door-claim double-clicks.
 static void debug_button_task(void* arg) {
   (void)arg;
   bool last_sample = false;
@@ -69,6 +70,7 @@ static void debug_button_task(void* arg) {
   }
 }
 
+// Configure the active-low debug input and launch its polling task.
 void debug_button_start(void) {
   gpio_config_t button_config = {
       .pin_bit_mask = 1ULL << BUTTON_GPIO,

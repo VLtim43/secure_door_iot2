@@ -25,7 +25,7 @@ static rc522_spi_config_t driver_config = {
     .rst_io_num = RFID_RST_GPIO,
 };
 
-// scanner function
+// Forward card presentation/removal events to the controller.
 static void on_picc_state_changed(void* arg, esp_event_base_t base,
                                   int32_t event_id, void* data) {
   rc522_picc_state_changed_event_t* event = data;
@@ -38,7 +38,7 @@ static void on_picc_state_changed(void* arg, esp_event_base_t base,
     return;
   }
 
-  // if there is not card return
+  // Ignore transitions that are not an active card.
   if (event->picc->state != RC522_PICC_STATE_ACTIVE) {
     return;
   }
@@ -46,11 +46,12 @@ static void on_picc_state_changed(void* arg, esp_event_base_t base,
   char uid[RC522_PICC_UID_STR_BUFFER_SIZE_MAX];
 
   if (rc522_picc_uid_to_str(&event->picc->uid, uid, sizeof(uid)) == ESP_OK) {
-    ESP_LOGI(TAG, "Card UID: %s", uid);
+    ESP_LOGI(TAG, "Card presented");
     controller_card_read(uid);
   }
 }
 
+// Configure the RC522 SPI reader and start its event-driven scanner.
 void rfid_start(void) {
   ESP_ERROR_CHECK(rc522_spi_create(&driver_config, &driver));
   ESP_ERROR_CHECK(rc522_driver_install(driver));

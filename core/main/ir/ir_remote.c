@@ -34,6 +34,7 @@ typedef struct {
 
 static rmt_symbol_word_t s_ir_symbols[IR_SYMBOL_BUFFER_SIZE];
 
+// Map a decoded NEC remote code to a numeric digit, or -1.
 static int ir_remote_digit(uint32_t code) {
   static const uint32_t digit_codes[] = {
       IR_CODE_0, IR_CODE_1, IR_CODE_2, IR_CODE_3, IR_CODE_4,
@@ -49,6 +50,7 @@ static int ir_remote_digit(uint32_t code) {
   return -1;
 }
 
+// Name non-digit keys for serial diagnostics.
 static const char* ir_remote_key_name(uint32_t code) {
   switch (code) {
     case IR_CODE_STAR:
@@ -70,13 +72,14 @@ static const char* ir_remote_key_name(uint32_t code) {
   }
 }
 
-// NEC timings vary slightly in practice, so decoding uses tolerance windows.
+// Match NEC pulse timings within hardware tolerance.
 static bool approx_equal(uint32_t value, uint32_t target, uint32_t tolerance) {
   uint32_t min = target > tolerance ? target - tolerance : 0;
   uint32_t max = target + tolerance;
   return value >= min && value <= max;
 }
 
+// Move completed RMT captures from the interrupt callback into the task queue.
 static bool ir_remote_rx_done_callback(
     rmt_channel_handle_t channel, const rmt_rx_done_event_data_t* edata,
     void* user_data) {
@@ -91,6 +94,7 @@ static bool ir_remote_rx_done_callback(
   return high_task_wakeup == pdTRUE;
 }
 
+// Decode the NEC leader and its 32 least-significant-bit-first data bits.
 static bool ir_remote_parse_nec(const rmt_symbol_word_t* symbols,
                                 size_t num_symbols, uint32_t* raw_code) {
   if (num_symbols < 33) {
@@ -133,6 +137,7 @@ static bool ir_remote_parse_nec(const rmt_symbol_word_t* symbols,
   return true;
 }
 
+// Collect remote pulses and forward recognized keys to the controller.
 static void ir_remote_task(void* arg) {
   (void)arg;
 
@@ -186,7 +191,6 @@ static void ir_remote_task(void* arg) {
 
     int digit = ir_remote_digit(raw_code);
     if (digit >= 0) {
-      ESP_LOGI(TAG, "key=%d raw=0x%08lX", digit, (unsigned long)raw_code);
       controller_ir_digit(digit);
       continue;
     }
@@ -201,6 +205,7 @@ static void ir_remote_task(void* arg) {
   }
 }
 
+// Start the task that manages the IR receiver's RMT channel.
 void ir_remote_start(void) {
   configASSERT(xTaskCreate(ir_remote_task, "ir_remote", 4096, NULL, 5, NULL) ==
                pdPASS);

@@ -11,5 +11,5 @@ bool door_claim_is_active(void);
 // End the claim window early and clear the code.
 void door_claim_cancel(void);
 
-// Blink while the window is active; clear the code when it expires.
+// Clear the code when its temporary window expires.
 void door_claim_tick(void);

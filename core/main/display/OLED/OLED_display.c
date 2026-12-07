@@ -16,15 +16,17 @@ enum { OLED_MQTT_ICON_X = 120 };
 
 // SSD1306 page bytes: one byte per vertical column of the 8x8 Wi-Fi icon.
 static const uint8_t WIFI_ICON_8X8[] = {0x04, 0x12, 0x09, 0x65,
-                                       0x65, 0x09, 0x12, 0x04};
+                                        0x65, 0x09, 0x12, 0x04};
 static const uint8_t BLANK_ICON_8X8[8] = {0};
 
+// Draw the MQTT connectivity icon in the OLED's top-right corner.
 static void oled_display_update_mqtt_icon(void) {
   const uint8_t* icon = s_mqtt_connected ? WIFI_ICON_8X8 : BLANK_ICON_8X8;
   ESP_ERROR_CHECK(ssd1306_display_image(s_display_handle, 0,
                                         OLED_MQTT_ICON_X, icon, 8));
 }
 
+// Cache connectivity state and refresh the icon unless a QR fills the screen.
 void oled_display_set_mqtt_connected(bool connected) {
   s_mqtt_connected = connected;
   if (s_display_handle && !s_qrcode_visible) {
@@ -32,6 +34,7 @@ void oled_display_set_mqtt_connected(bool connected) {
   }
 }
 
+// Render up to seven rows of normal text below the status icon.
 void oled_display_show_text(const char* text) {
   if (s_display_handle == NULL || text == NULL) {
     return;
@@ -58,6 +61,7 @@ void oled_display_show_text(const char* text) {
   s_qrcode_visible = false;
 }
 
+// Reserve a full double-size line for the temporary door-claim code.
 void oled_display_show_claim_code(const char* code) {
   if (s_display_handle == NULL || code == NULL) {
     return;
@@ -72,6 +76,7 @@ void oled_display_show_claim_code(const char* code) {
   s_qrcode_visible = false;
 }
 
+// Generate and show a QR code in place of the normal text screen.
 void oled_display_qrcode(const char* text) {
   if (s_display_handle == NULL || text == NULL) {
     return;
@@ -113,6 +118,7 @@ void oled_display_qrcode(const char* text) {
   s_qrcode_visible = true;
 }
 
+// Set up the I2C OLED and show the initial startup message.
 void oled_display_start(void) {
   i2c_master_bus_config_t bus_config = {
       .i2c_port = I2C_NUM_0,

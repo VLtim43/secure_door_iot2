@@ -8,10 +8,12 @@
 
 static const char* TAG = "RGB_LED";
 
+// Set a single discrete RGB channel on or off.
 static void rgb_led_set_channel(gpio_num_t gpio, bool enabled) {
   ESP_ERROR_CHECK(gpio_set_level(gpio, enabled ? 1 : 0));
 }
 
+// Configure the RGB output pins and leave the LED off at startup.
 void rgb_led_start(void) {
   gpio_config_t config = {
       .pin_bit_mask = (1ULL << RGB_LED_RED_GPIO) |
@@ -28,6 +30,7 @@ void rgb_led_start(void) {
            RGB_LED_GREEN_GPIO, RGB_LED_BLUE_GPIO);
 }
 
+// Translate a predefined color into the three physical LED channels.
 void rgb_led_set_color(rgb_led_color_t color) {
   bool red = false;
   bool green = false;

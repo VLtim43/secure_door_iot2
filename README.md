@@ -83,7 +83,6 @@ not implemented yet. The door-claim code is separate from the TOTP secret.
 | `doors/<door>/decision` | Lambda → ESP32 | Return `yes` or `no` for the matching `request_id` |
 | `doors/<door>/pairing` | Lambda → ESP32 | Display the TOTP-sync secret |
 | `doors/<door>/pairing-status` | Lambda → ESP32 | Confirm TOTP sync on the OLED |
-| `/test` | ESP32 → IoT Core | Publish a debug timestamp every second |
 
 ## DynamoDB tables
 

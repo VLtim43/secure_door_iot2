@@ -16,3 +16,5 @@ void controller_access_granted(void);
 // Show or clear the temporary door-claim code on the OLED.
 void controller_door_claim_code(const char* code);
 void controller_mqtt_connected(bool connected);
+// Display Wi-Fi or time-sync failures without exposing credentials.
+void controller_network_status(const char* message);
