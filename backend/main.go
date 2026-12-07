@@ -35,8 +35,8 @@ func main() {
 		TableName: os.Getenv("PAIRINGS_TABLE"),
 	}
 
-	// allowed checks whether a card UID exists in the DynamoDB table.
-	allowed := func(ctx context.Context, uid string) (bool, error) {
+	// checks whether a card UID exists in the DynamoDB table.
+	checkCard := func(ctx context.Context, uid string) (bool, error) {
 		result, err := cardsClient.GetItem(ctx, &dynamodb.GetItemInput{
 			TableName:      aws.String(tableName),
 			Key:            map[string]types.AttributeValue{"RFID_UID": &types.AttributeValueMemberS{Value: uid}},
@@ -47,7 +47,8 @@ func main() {
 		}
 		return len(result.Item) > 0, nil
 	}
-	// publish sends messages to the ESP32 through AWS IoT.
+
+	// sends messages to the ESP32 through AWS IoT.
 	publish := func(ctx context.Context, topic string, payload []byte) error {
 		_, err := iotClient.Publish(ctx, &iotdataplane.PublishInput{
 			Topic:   aws.String(topic),
@@ -59,12 +60,12 @@ func main() {
 
 	// Both IoT rules and HTTP URLs invoke this Lambda with different event shapes.
 	lambda.Start(func(ctx context.Context, event json.RawMessage) (any, error) {
-		return handleEvent(ctx, event, allowed, pairingStore, publish)
+		return handleEvent(ctx, event, checkCard, pairingStore, publish)
 	})
 }
 
 // handleEvent routes HTTP requests and IoT card reads to their handlers.
-func handleEvent(ctx context.Context, event json.RawMessage, allowed func(context.Context, string) (bool, error), store httphandler.PairingStore, publish iotPublisher) (any, error) {
+func handleEvent(ctx context.Context, event json.RawMessage, checkCard func(context.Context, string) (bool, error), store httphandler.PairingStore, publish iotPublisher) (any, error) {
 	var envelope struct {
 		RequestContext json.RawMessage `json:"requestContext"`
 	}
@@ -84,7 +85,7 @@ func handleEvent(ctx context.Context, event json.RawMessage, allowed func(contex
 	if err := json.Unmarshal(event, &card); err != nil {
 		return nil, err
 	}
-	return nil, iot.HandleCardRead(ctx, card, allowed, publish)
+	return nil, iot.HandleCardRead(ctx, card, checkCard, publish)
 }
 
 type iotPublisher func(context.Context, string, []byte) error

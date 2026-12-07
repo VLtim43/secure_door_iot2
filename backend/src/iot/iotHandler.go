@@ -19,17 +19,18 @@ type Decision struct {
 }
 
 // HandleCardRead checks the card and publishes a yes/no decision to the door.
-func HandleCardRead(ctx context.Context, card CardRead, allowed func(context.Context, string) (bool, error), publish func(context.Context, string, []byte) error) error {
+func HandleCardRead(ctx context.Context, card CardRead, checkCard func(context.Context, string) (bool, error), publish func(context.Context, string, []byte) error) error {
 	if card.UID == "" || card.RequestID == "" || card.ThingName == "" {
 		return fmt.Errorf("missing UID, request ID, or thing name")
 	}
 
-	found, err := allowed(ctx, card.UID)
+	found, err := checkCard(ctx, card.UID)
 	if err != nil {
 		return fmt.Errorf("look up card: %w", err)
 	}
 
 	decision := "no"
+
 	if found {
 		decision = "yes"
 	}

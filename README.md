@@ -19,6 +19,21 @@ flowchart LR
     API --> LAMBDA
 ```
 
+## Pairing sync flow
+
+```mermaid
+sequenceDiagram
+    participant App as Flutter App
+    participant Backend
+    App->>Backend: POST / (device_id)
+    Note over Backend: Save pending key and send to ESP32
+    Backend-->>App: 202 Request sent
+    Note over App: Enter code shown on ESP32
+    App->>Backend: POST /confirm (device_id, code)
+    Note over Backend: Verify key, save it and notify ESP32
+    Backend-->>App: 200 Synced
+```
+
 ## DynamoDB tables
 
 | Table | Key | Contents |
