@@ -29,21 +29,6 @@ flowchart LR
 | DynamoDB | Allowed RFID cards and TOTP pairing records | Terraform creates two on-demand tables in `terraform/aws_dynamodb.tf` and `terraform/aws_pairings.tf` |
 | IAM | Limits Lambda and ESP32 permissions; allows IoT to invoke Lambda | Terraform defines roles, policies, and invocation permissions in `terraform/aws_lambda.tf` and `terraform/aws_iot.tf` |
 
-## TOTP secret sync flow
-
-```mermaid
-sequenceDiagram
-    participant App as Flutter App
-    participant Backend
-    App->>Backend: POST / (device_id)
-    Note over Backend: Save pending key and send to ESP32
-    Backend-->>App: 202 Request sent
-    Note over App: Enter code shown on ESP32
-    App->>Backend: POST /confirm (device_id, code)
-    Note over Backend: Verify key, save it and notify ESP32
-    Backend-->>App: 200 Synced
-```
-
 ## Door claim over Wi-Fi and AWS IoT
 
 ```mermaid
@@ -66,6 +51,21 @@ sequenceDiagram
 Only the ESP32's temporary code display and blinking cyan LED are implemented.
 Sending the code over AWS IoT, backend verification, and app code entry are
 not implemented yet. The door-claim code is separate from the TOTP secret.
+
+## TOTP secret sync flow
+
+```mermaid
+sequenceDiagram
+    participant App as Flutter App
+    participant Backend
+    App->>Backend: POST / (device_id)
+    Note over Backend: Save pending key and send to ESP32
+    Backend-->>App: 202 Request sent
+    Note over App: Enter code shown on ESP32
+    App->>Backend: POST /confirm (device_id, code)
+    Note over Backend: Verify key, save it and notify ESP32
+    Backend-->>App: 200 Synced
+```
 
 ## Debug button
 
