@@ -65,6 +65,16 @@ not implemented yet. The door-claim code is separate from the TOTP secret.
 | 2 | Show a large door-claim code and blink cyan for two minutes; double-click again to cancel |
 | Hold | |
 
+## MQTT topics
+
+| Topic | Sender → receiver | Purpose |
+| --- | --- | --- |
+| `doors/<door>/card-read` | ESP32 → Lambda | Request RFID decision with a `request_id` |
+| `doors/<door>/decision` | Lambda → ESP32 | Return `yes` or `no` for the matching `request_id` |
+| `doors/<door>/pairing` | Lambda → ESP32 | Display the TOTP-sync secret |
+| `doors/<door>/pairing-status` | Lambda → ESP32 | Confirm TOTP sync on the OLED |
+| `/test` | ESP32 → IoT Core | Publish a debug timestamp every second |
+
 ## DynamoDB tables
 
 | Table | Key | Contents |
