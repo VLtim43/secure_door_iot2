@@ -6,7 +6,6 @@
 #include "ir/ir_remote.h"
 #include "mqtt/mqtt_connect.h"
 #include "nvs_flash.h"
-#include "pairing/pairing_ble.h"
 #include "rfid/rfid.h"
 #include "servo/servo.h"
 
@@ -25,12 +24,10 @@ void app_main(void) {
 
   rgb_led_start();
   oled_display_start();
-  mqtt_start();
-
   servo_start();
   controller_start();
-  pairing_ble_init();
   debug_button_start();
   ir_remote_start();
   rfid_start();
+  mqtt_start();
 }

@@ -58,6 +58,20 @@ void oled_display_show_text(const char* text) {
   s_qrcode_visible = false;
 }
 
+void oled_display_show_claim_code(const char* code) {
+  if (s_display_handle == NULL || code == NULL) {
+    return;
+  }
+
+  ESP_ERROR_CHECK(ssd1306_clear_display(s_display_handle, false));
+  ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, 1, "Door setup", false));
+  ESP_ERROR_CHECK(ssd1306_display_text_x2(s_display_handle, 3, code, false));
+  ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, 6, "2 clicks: cancel", false));
+  ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, 7, "2 min", false));
+  oled_display_update_mqtt_icon();
+  s_qrcode_visible = false;
+}
+
 void oled_display_qrcode(const char* text) {
   if (s_display_handle == NULL || text == NULL) {
     return;

@@ -34,36 +34,35 @@ sequenceDiagram
     Backend-->>App: 200 Synced
 ```
 
-## BLE door pairing flow
+## Door claim over Wi-Fi and AWS IoT
 
 ```mermaid
 sequenceDiagram
     participant App as Flutter App
     participant ESP as ESP32
     participant Backend
-    Note over ESP: Double-click starts two-minute BLE pairing mode
-    ESP-->>App: Advertise SecureDoor
-    Note over App: Generate key pair and keep private key
-    App->>ESP: Connect and send public key over BLE
-    ESP->>Backend: Forward public key over authenticated IoT
-    Note over Backend: Save pending app-to-door link
-    Backend-->>App: Send one-time challenge over HTTPS
+    Note over ESP: Double-click shows a one-time code for two minutes
+    ESP->>Backend: Announce code over authenticated AWS IoT
+    Note over App: Enter code and generate key pair
+    App->>Backend: Submit code and public key over HTTPS
+    Note over Backend: Match code to door and save pending link
+    App->>Backend: Request one-time challenge
+    Backend-->>App: Return challenge
     App->>Backend: Sign challenge and return signature
     Note over Backend: Verify signature and confirm link
     Backend-->>App: Door added
 ```
 
-Only BLE advertising and the blinking LED are implemented. BLE data exchange
-and backend door claiming are not implemented yet. Existing `core/sdkconfig`
-files with Bluetooth disabled must enable Bluetooth and NimBLE in ESP-IDF
-menuconfig; `core/sdkconfig.defaults` applies to fresh configurations.
+Only the ESP32's temporary code display and blinking cyan LED are implemented.
+Sending the code over AWS IoT, backend verification, and app code entry are
+not implemented yet. The door-claim code is separate from the TOTP secret.
 
 ## Debug button
 
 | Clicks | Action |
 | --- | --- |
 | 1 | Request door open |
-| 2 | Blink blue and advertise BLE for two minutes |
+| 2 | Show a large door-claim code and blink cyan for two minutes; double-click again to cancel |
 | Hold | |
 
 ## DynamoDB tables

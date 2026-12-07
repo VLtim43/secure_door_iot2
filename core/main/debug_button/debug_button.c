@@ -10,7 +10,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "pairing/pairing_ble.h"
+#include "door_claim/door_claim.h"
 
 enum {
   DOUBLE_CLICK_WINDOW_US = 500000,
@@ -48,7 +48,11 @@ static void debug_button_task(void* arg) {
         single_click_deadline_us = 0;
       } else if (ignore_release &&
                  now - press_started_us < HOLD_THRESHOLD_US) {
-        pairing_ble_start();
+        if (door_claim_is_active()) {
+          door_claim_cancel();
+        } else {
+          door_claim_start();
+        }
       } else if (!ignore_release &&
                  now - press_started_us < HOLD_THRESHOLD_US) {
         single_click_deadline_us = now + DOUBLE_CLICK_WINDOW_US;
@@ -60,7 +64,7 @@ static void debug_button_task(void* arg) {
       single_click_deadline_us = 0;
       controller_access_granted();
     }
-    pairing_ble_tick();
+    door_claim_tick();
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }

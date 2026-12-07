@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 class PairDevicePage extends StatelessWidget {
   const PairDevicePage({super.key, required this.onPaired});
 
-  // BLE pairing will call this with the confirmed door ID.
+  // Backend confirmation will call this with the claimed door ID.
   final Future<void> Function(String doorId) onPaired;
 
   @override
@@ -14,7 +14,9 @@ class PairDevicePage extends StatelessWidget {
         children: [
           const Text('No door paired'),
           const SizedBox(height: 12),
-          const Text('Bluetooth pairing is not available yet.'),
+          const Text('Double-click the door button to show a setup code.'),
+          const SizedBox(height: 8),
+          const Text('Entering the code in the app is not available yet.'),
           const SizedBox(height: 12),
           ElevatedButton(onPressed: null, child: const Text('Pair device')),
         ],

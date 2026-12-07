@@ -13,4 +13,6 @@ void controller_ir_right(void);
 void controller_show_qrcode(const char* text);
 // Queue an access grant, including from the debug button.
 void controller_access_granted(void);
+// Show or clear the temporary door-claim code on the OLED.
+void controller_door_claim_code(const char* code);
 void controller_mqtt_connected(bool connected);

@@ -38,6 +38,7 @@ typedef enum {
   EVENT_DECISION,
   EVENT_PAIRING_SYNCED,
   EVENT_MQTT_STATUS,
+  EVENT_DOOR_CLAIM_CODE,
 } event_type_t;
 
 typedef struct {
@@ -51,6 +52,7 @@ typedef struct {
   char decision_payload[DECISION_PAYLOAD_SIZE];
   size_t decision_length;
   bool mqtt_connected;
+  char claim_code[9];
 } controller_event_t;
 
 typedef struct {
@@ -163,6 +165,15 @@ void controller_show_qrcode(const char* text) {
 
 void controller_access_granted(void) {
   controller_event_t event = {.type = EVENT_ACCESS_GRANTED};
+  send_event(&event);
+}
+
+void controller_door_claim_code(const char* code) {
+  controller_event_t event = {.type = EVENT_DOOR_CLAIM_CODE};
+  if (code && strlcpy(event.claim_code, code, sizeof(event.claim_code)) >=
+                  sizeof(event.claim_code)) {
+    return;
+  }
   send_event(&event);
 }
 
@@ -456,6 +467,16 @@ static void controller_task(void* arg) {
         break;
       case EVENT_MQTT_STATUS:
         oled_display_set_mqtt_connected(event.mqtt_connected);
+        break;
+      case EVENT_DOOR_CLAIM_CODE:
+        if (event.claim_code[0]) {
+          qr_until_us = 0;
+          memset(active_qr_text, 0, sizeof(active_qr_text));
+          oled_display_show_claim_code(event.claim_code);
+        } else {
+          show_main("Initializing...");
+        }
+        memset(event.claim_code, 0, sizeof(event.claim_code));
         break;
     }
   }
