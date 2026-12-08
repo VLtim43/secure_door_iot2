@@ -1,0 +1,118 @@
+package doorsync
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsdynamodb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+)
+
+var ErrSyncUnavailable = errors.New("sync unavailable")
+
+// Queries manages sync windows and owner keys in DynamoDB.
+type Queries struct {
+	awsClient   *awsdynamodb.Client
+	syncTable   string
+	ownersTable string
+}
+
+// NewQueries binds the door sync tables to the shared AWS SDK client.
+func NewQueries(awsClient *awsdynamodb.Client, syncTable, ownersTable string) *Queries {
+	return &Queries{awsClient: awsClient, syncTable: syncTable, ownersTable: ownersTable}
+}
+
+// SaveSyncWindowFromMQTT records a start or cancellation received from the door.
+func (queries *Queries) SaveSyncWindowFromMQTT(ctx context.Context, door, code, action string, issuedAt, expiresAt int64) error {
+	status := "pending"
+	// A start can overwrite an older window, but can't reopen the same one.
+	windowCondition := "#issued < :issued"
+	names := map[string]string{"#issued": "issued_at", "#status": "status"}
+	values := map[string]types.AttributeValue{
+		":issued":   &types.AttributeValueMemberN{Value: strconv.FormatInt(issuedAt, 10)},
+		":accepted": &types.AttributeValueMemberS{Value: "accepted"},
+	}
+	if action == "cancel" {
+		status = "cancelled"
+		// Allow cancellation of the same window and keep the record to block a late start.
+		windowCondition += " OR (#issued = :issued AND #code = :code)"
+		names["#code"] = "code"
+		values[":code"] = &types.AttributeValueMemberS{Value: code}
+	}
+	// MQTT updates cannot reopen or cancel an accepted sync window.
+	condition := "attribute_not_exists(door) OR (#status <> :accepted AND (" + windowCondition + "))"
+	_, err := queries.awsClient.PutItem(ctx, &awsdynamodb.PutItemInput{
+		TableName: aws.String(queries.syncTable),
+		Item: map[string]types.AttributeValue{
+			"door":       &types.AttributeValueMemberS{Value: door},
+			"code":       &types.AttributeValueMemberS{Value: code},
+			"status":     &types.AttributeValueMemberS{Value: status},
+			"issued_at":  &types.AttributeValueMemberN{Value: strconv.FormatInt(issuedAt, 10)},
+			"expires_at": &types.AttributeValueMemberN{Value: strconv.FormatInt(expiresAt, 10)},
+		},
+		ConditionExpression:       aws.String(condition),
+		ExpressionAttributeNames:  names,
+		ExpressionAttributeValues: values,
+	})
+	var stale *types.ConditionalCheckFailedException
+	if errors.As(err, &stale) {
+		return nil // QoS 1 duplicates and older windows are harmless.
+	}
+	return err
+}
+
+// AcceptSyncFromHTTP completes an app's sync request and registers the door's owner key.
+func (queries *Queries) AcceptSyncFromHTTP(ctx context.Context, door, code, publicKey string) error {
+	// Accept only the matching pending window while its code is still valid.
+	acceptWindow := &types.Update{
+		TableName: aws.String(queries.syncTable),
+		Key: map[string]types.AttributeValue{
+			"door": &types.AttributeValueMemberS{Value: door},
+		},
+		UpdateExpression:    aws.String("SET #status = :accepted"),
+		ConditionExpression: aws.String("#status = :pending AND #code = :code AND expires_at > :now"),
+		ExpressionAttributeNames: map[string]string{
+			"#status": "status",
+			"#code":   "code",
+		},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":pending":  &types.AttributeValueMemberS{Value: "pending"},
+			":accepted": &types.AttributeValueMemberS{Value: "accepted"},
+			":code":     &types.AttributeValueMemberS{Value: code},
+			":now":      &types.AttributeValueMemberN{Value: strconv.FormatInt(time.Now().Unix(), 10)},
+		},
+	}
+
+	// Create the owner record only if the door doesn't already have one.
+	registerOwner := &types.Put{
+		TableName: aws.String(queries.ownersTable),
+		Item: map[string]types.AttributeValue{
+			"door":       &types.AttributeValueMemberS{Value: door},
+			"public_key": &types.AttributeValueMemberS{Value: publicKey},
+		},
+		ConditionExpression: aws.String("attribute_not_exists(door)"),
+	}
+
+	// Commit both writes together so a sync can't succeed without saving the owner.
+	_, err := queries.awsClient.TransactWriteItems(ctx, &awsdynamodb.TransactWriteItemsInput{
+		TransactItems: []types.TransactWriteItem{
+			{Update: acceptWindow},
+			{Put: registerOwner},
+		},
+	})
+
+	// Tell the HTTP handler if a write condition rejected the request.
+	var cancelled *types.TransactionCanceledException
+	if !errors.As(err, &cancelled) {
+		return err
+	}
+	for _, reason := range cancelled.CancellationReasons {
+		if aws.ToString(reason.Code) == "ConditionalCheckFailed" {
+			return ErrSyncUnavailable
+		}
+	}
+	return err
+}

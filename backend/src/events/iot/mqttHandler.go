@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/iotdataplane"
+
 	"secure_door_iot2/backend/src/events/helpers"
 )
 
@@ -42,8 +45,8 @@ type CardDecision struct {
 	Decision  string `json:"decision"`
 }
 
-type SyncStore interface {
-	SaveSyncWindow(context.Context, string, string, string, int64, int64) error
+type SyncWindowWriter interface {
+	SaveSyncWindowFromMQTT(context.Context, string, string, string, int64, int64) error
 }
 
 // validSyncWindow rejects stale, future, expired, or incorrectly timed announcements.
@@ -64,7 +67,7 @@ func validSyncWindow(issuedAt, expiresAt, now int64) bool {
 }
 
 // HandleSyncDoor validates short-lived announcements from the configured IoT rule.
-func HandleSyncDoor(ctx context.Context, event SyncDoorEvent, expectedDoor string, dynamoDBStore SyncStore) error {
+func HandleSyncDoor(ctx context.Context, event SyncDoorEvent, expectedDoor string, doorSyncQueries SyncWindowWriter) error {
 	if event.EventType != "mqtt-iot" || event.MQTTRoute != "sync" {
 		return errInvalidSync
 	}
@@ -80,7 +83,7 @@ func HandleSyncDoor(ctx context.Context, event SyncDoorEvent, expectedDoor strin
 	if event.Action != "start" && event.Action != "cancel" {
 		return fmt.Errorf("invalid sync action")
 	}
-	return dynamoDBStore.SaveSyncWindow(ctx, event.ThingName, event.Code, event.Action, event.IssuedAt, event.ExpiresAt)
+	return doorSyncQueries.SaveSyncWindowFromMQTT(ctx, event.ThingName, event.Code, event.Action, event.IssuedAt, event.ExpiresAt)
 }
 
 // HandleCardRead checks the card and publishes a yes/no decision to the door.
@@ -117,4 +120,16 @@ func HandleCardRead(ctx context.Context, event CardReadEvent, cardAllowed func(c
 
 	// publishes back response yes or no
 	return publishMQTTTopic(ctx, topic, payload)
+}
+
+// NewTopicPublisher binds the AWS IoT client to a function that publishes at QoS 1.
+func NewTopicPublisher(iotClient *iotdataplane.Client) func(context.Context, string, []byte) error {
+	return func(ctx context.Context, topic string, payload []byte) error {
+		_, err := iotClient.Publish(ctx, &iotdataplane.PublishInput{
+			Topic:   aws.String(topic),
+			Payload: payload,
+			Qos:     1,
+		})
+		return err
+	}
 }

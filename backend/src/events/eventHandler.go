@@ -7,7 +7,7 @@ import (
 
 	awsevents "github.com/aws/aws-lambda-go/events"
 
-	storedb "secure_door_iot2/backend/src/dynamodb"
+	"secure_door_iot2/backend/src/dynamodb"
 	httphandler "secure_door_iot2/backend/src/events/http"
 	"secure_door_iot2/backend/src/events/iot"
 )
@@ -15,7 +15,7 @@ import (
 type iotPublisher func(context.Context, string, []byte) error
 
 // EventHandler routes the shared Lambda's HTTP and IoT event shapes.
-func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBStore *storedb.Store, publishMQTTTopic iotPublisher) (any, error) {
+func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBClient *dynamodb.DynamoDBClient, publishMQTTTopic iotPublisher) (any, error) {
 
 	var eventJSON struct {
 		RequestContext json.RawMessage `json:"requestContext"`
@@ -33,7 +33,7 @@ func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBStore *sto
 		if err := json.Unmarshal(event, &request); err != nil {
 			return nil, err
 		}
-		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), dynamoDBStore), nil
+		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync), nil
 	}
 
 	// mqtt iot events
@@ -48,7 +48,7 @@ func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBStore *sto
 		if err := json.Unmarshal(event, &syncEvent); err != nil {
 			return nil, err
 		}
-		return nil, iot.HandleSyncDoor(ctx, syncEvent, os.Getenv("THING_NAME"), dynamoDBStore)
+		return nil, iot.HandleSyncDoor(ctx, syncEvent, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync)
 
 	// card read event
 	case "card-read":
@@ -56,7 +56,7 @@ func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBStore *sto
 		if err := json.Unmarshal(event, &cardReadEvent); err != nil {
 			return nil, err
 		}
-		return nil, iot.HandleCardRead(ctx, cardReadEvent, dynamoDBStore.CardAllowed, publishMQTTTopic)
+		return nil, iot.HandleCardRead(ctx, cardReadEvent, dynamoDBClient.RFID.CardAllowed, publishMQTTTopic)
 	default:
 		return nil, os.ErrInvalid
 	}
