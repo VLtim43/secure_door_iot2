@@ -37,10 +37,11 @@ bool totp_controller_parse_key(const char* payload, size_t length,
   if (!message) {
     return false;
   }
-  const cJSON* key = cJSON_GetObjectItemCaseSensitive(message, "code");
-  bool valid = cJSON_IsString(key) && valid_code(key->valuestring);
+  const char* key = cJSON_GetStringValue(
+      cJSON_GetObjectItemCaseSensitive(message, "code"));
+  bool valid = valid_code(key);
   if (valid) {
-    strlcpy(code, key->valuestring, TOTP_CODE_MAX_LENGTH + 1);
+    strlcpy(code, key, TOTP_CODE_MAX_LENGTH + 1);
   }
   cJSON_Delete(message);
   return valid;
@@ -53,13 +54,13 @@ bool totp_controller_parse_status(const char* payload, size_t length,
   if (!message) {
     return false;
   }
-  const cJSON* status = cJSON_GetObjectItemCaseSensitive(message, "status");
-  const cJSON* key = cJSON_GetObjectItemCaseSensitive(message, "code");
-  bool valid = cJSON_IsString(status) && status->valuestring &&
-               strcmp(status->valuestring, "synced") == 0 &&
-               cJSON_IsString(key) && valid_code(key->valuestring);
+  const char* status = cJSON_GetStringValue(
+      cJSON_GetObjectItemCaseSensitive(message, "status"));
+  const char* key = cJSON_GetStringValue(
+      cJSON_GetObjectItemCaseSensitive(message, "code"));
+  bool valid = status && strcmp(status, "synced") == 0 && valid_code(key);
   if (valid) {
-    strlcpy(code, key->valuestring, TOTP_CODE_MAX_LENGTH + 1);
+    strlcpy(code, key, TOTP_CODE_MAX_LENGTH + 1);
   }
   cJSON_Delete(message);
   return valid;
@@ -108,17 +109,11 @@ bool totp_controller_tick(void) {
   int64_t now = esp_timer_get_time();
   bool display_expired = display_until_us && now >= display_until_us;
   if (display_expired) {
-    display_until_us = 0;
-    memset(display_code, 0, sizeof(display_code));
+    totp_controller_clear_display();
   }
   if (pending_until_us && now >= pending_until_us) {
     pending_until_us = 0;
     memset(pending_code, 0, sizeof(pending_code));
   }
   return display_expired;
-}
-
-// Report whether either display or confirmation state still has a deadline.
-bool totp_controller_has_timer(void) {
-  return display_until_us || pending_until_us;
 }

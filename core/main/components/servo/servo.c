@@ -45,7 +45,8 @@ static void set_pulse(int pulse_us) {
 
 // Schedule the next non-blocking servo state transition.
 static void start_timer(TickType_t ticks) {
-  configASSERT(xTimerChangePeriod(state_timer, ticks, 0) == pdPASS);
+  BaseType_t scheduled = xTimerChangePeriod(state_timer, ticks, 0);
+  ESP_ERROR_CHECK(scheduled == pdPASS ? ESP_OK : ESP_FAIL);
 }
 
 // Advance the servo through opening, countdown, closing, and closed states.

@@ -2,6 +2,9 @@
 #define RGB_LED_GREEN_GPIO 25
 #define RGB_LED_BLUE_GPIO 33
 
+// MQTT connection status LED
+#define MQTT_STATUS_LED_GPIO 2
+
 // MFRC522 SPI wiring
 #define RFID_SDA_GPIO 5
 #define RFID_SCLK_GPIO 18

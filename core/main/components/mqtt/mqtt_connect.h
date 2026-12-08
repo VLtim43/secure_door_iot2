@@ -13,8 +13,6 @@ bool mqtt_is_connected(void);
 // on every connection. Returns false if full, invalid, or already registered.
 bool mqtt_register_topic_handler(const char* suffix,
                                  mqtt_message_handler_t handler);
-// Publish one card scan with its request ID. Returns message ID or -1.
-int mqtt_publish_card_uid(const char* uid, const char* request_id);
-// Enqueue a door sync start/cancel; returns message ID or -1 when offline.
-int mqtt_publish_door_sync(const char* action, const char* code,
-                           long long issued_at, long long expires_at);
+// Queue a QoS 1 message on doors/<thing-name>/<suffix>.
+// True means queued locally, not delivered to AWS.
+bool mqtt_enqueue(const char* suffix, const char* payload, size_t length);

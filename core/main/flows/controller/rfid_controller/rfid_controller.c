@@ -6,10 +6,10 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "components/mqtt/mqtt_connect.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
-#include "mqtt/mqtt_connect.h"
 
 static const char* TAG = "rfid_controller";
 enum { REPLY_TIMEOUT_US = 15000000 };
@@ -20,6 +20,19 @@ static struct {
   char request_id[17];
   int64_t deadline_us;
 } pending;
+
+// Send the pending UID and correlation ID using the RFID request format.
+static bool queue_card_request(void) {
+  char payload[160];
+  int length = snprintf(payload, sizeof(payload),
+                        "{\"uid\":\"%s\",\"request_id\":\"%s\"}",
+                        pending.uid, pending.request_id);
+  if (length < 0 || (size_t)length >= sizeof(payload)) {
+    ESP_LOGW(TAG, "Card payload too long");
+    return false;
+  }
+  return mqtt_enqueue("card-read", payload, (size_t)length);
+}
 
 // Report whether a card is awaiting its matching backend decision.
 bool rfid_controller_pending(void) {
@@ -39,7 +52,7 @@ rfid_result_t rfid_controller_read(const char* uid) {
   }
   pending.active = true;
   pending.deadline_us = esp_timer_get_time() + REPLY_TIMEOUT_US;
-  if (mqtt_publish_card_uid(pending.uid, pending.request_id) < 0) {
+  if (!queue_card_request()) {
     pending.active = false;
     memset(pending.uid, 0, sizeof(pending.uid));
     ESP_LOGW(TAG, "Card request not sent (MQTT offline or outbox full)");
@@ -68,24 +81,24 @@ rfid_result_t rfid_controller_decision(const char* payload, size_t length) {
     return RFID_RESULT_NONE;
   }
 
-  const cJSON* uid = cJSON_GetObjectItemCaseSensitive(message, "uid");
-  const cJSON* request_id =
-      cJSON_GetObjectItemCaseSensitive(message, "request_id");
-  const cJSON* decision = cJSON_GetObjectItemCaseSensitive(message, "decision");
-  if (!pending.active || !cJSON_IsString(uid) || !cJSON_IsString(request_id) ||
-      !cJSON_IsString(decision) || !uid->valuestring ||
-      !request_id->valuestring || !decision->valuestring ||
-      strcmp(uid->valuestring, pending.uid) != 0 ||
-      strcmp(request_id->valuestring, pending.request_id) != 0) {
+  const char* uid = cJSON_GetStringValue(
+      cJSON_GetObjectItemCaseSensitive(message, "uid"));
+  const char* request_id = cJSON_GetStringValue(
+      cJSON_GetObjectItemCaseSensitive(message, "request_id"));
+  const char* decision = cJSON_GetStringValue(
+      cJSON_GetObjectItemCaseSensitive(message, "decision"));
+  if (!pending.active || !uid || !request_id || !decision ||
+      strcmp(uid, pending.uid) != 0 ||
+      strcmp(request_id, pending.request_id) != 0) {
     ESP_LOGW(TAG, "Ignoring unmatched card decision");
     cJSON_Delete(message);
     return RFID_RESULT_NONE;
   }
 
   rfid_result_t result = RFID_RESULT_NONE;
-  if (strcmp(decision->valuestring, "yes") == 0) {
+  if (strcmp(decision, "yes") == 0) {
     result = RFID_RESULT_GRANTED;
-  } else if (strcmp(decision->valuestring, "no") == 0) {
+  } else if (strcmp(decision, "no") == 0) {
     result = RFID_RESULT_DENIED;
   }
   if (result != RFID_RESULT_NONE) {

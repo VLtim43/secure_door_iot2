@@ -21,4 +21,3 @@ void totp_controller_clear_display(void);
 bool totp_controller_confirm(const char* code);
 // Clear expired display/key state; return true if the display just expired.
 bool totp_controller_tick(void);
-bool totp_controller_has_timer(void);

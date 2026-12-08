@@ -1,9 +1,9 @@
 #include "rfid.h"
 
 #include "config/pins.h"
-#include "controller/controller.h"
 #include "driver/rc522_spi.h"
 #include "esp_log.h"
+#include "flows/controller/controller.h"
 #include "rc522.h"
 #include "rc522_picc.h"
 

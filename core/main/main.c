@@ -1,13 +1,13 @@
-#include "controller/controller.h"
-#include "debug_button/debug_button.h"
-#include "display/OLED/OLED_display.h"
-#include "display/led/rgb_led.h"
+#include "components/debug_button/debug_button.h"
+#include "components/ir/ir_remote.h"
+#include "components/mqtt/mqtt_connect.h"
+#include "components/oled/OLED_display.h"
+#include "components/rfid/rfid.h"
+#include "components/rgb_led/rgb_led.h"
+#include "components/servo/servo.h"
 #include "esp_err.h"
-#include "ir/ir_remote.h"
-#include "mqtt/mqtt_connect.h"
+#include "flows/controller/controller.h"
 #include "nvs_flash.h"
-#include "rfid/rfid.h"
-#include "servo/servo.h"
 
 // Prepare persistent storage for the ESP-IDF Wi-Fi stack.
 static void init_nvs(void) {
