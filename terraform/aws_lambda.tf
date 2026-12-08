@@ -112,7 +112,7 @@ resource "aws_lambda_function" "card_read" {
 resource "aws_iot_topic_rule" "card_read" {
   name        = "door_card_read"
   enabled     = true
-  sql         = "SELECT uid, request_id, topic(2) AS thing_name, 'card-read' AS event_type FROM 'doors/${var.thing_name}/card-read'"
+  sql         = "SELECT uid, request_id, topic(2) AS thing_name, topic(3) AS mqtt_route, 'mqtt-iot' AS event_type FROM 'doors/${var.thing_name}/card-read'"
   sql_version = "2016-03-23"
 
   lambda {
@@ -132,7 +132,7 @@ resource "aws_lambda_permission" "from_iot" {
 resource "aws_iot_topic_rule" "door_claim" {
   name        = "door_claim"
   enabled     = true
-  sql         = "SELECT action, code, issued_at, expires_at, topic(2) AS thing_name, 'claim' AS event_type FROM 'doors/${var.thing_name}/claim'"
+  sql         = "SELECT action, code, issued_at, expires_at, topic(2) AS thing_name, topic(3) AS mqtt_route, 'mqtt-iot' AS event_type FROM 'doors/${var.thing_name}/claim'"
   sql_version = "2016-03-23"
 
   lambda {

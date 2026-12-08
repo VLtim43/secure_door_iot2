@@ -87,6 +87,9 @@ sequenceDiagram
 | `doors/<door>/pairing-status` | Lambda → ESP32 | Confirm TOTP sync on the OLED |
 | `doors/<door>/claim` | ESP32 → Lambda | Announce or cancel the temporary door-claim code |
 
+The IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route`
+(`"card-read"` or `"claim"`) from the MQTT topic before invoking Lambda.
+
 ## DynamoDB tables
 
 | Table | Key | Contents |

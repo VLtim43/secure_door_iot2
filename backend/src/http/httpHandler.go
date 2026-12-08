@@ -11,13 +11,15 @@ import (
 	"regexp"
 
 	"github.com/aws/aws-lambda-go/events"
+
+	storedb "secure_door_iot2/backend/src/dynamodb"
 )
 
 type PairingStore interface {
-	Start(context.Context, string, string, string) error
-	Confirm(context.Context, string, string) error
-	Cancel(context.Context, string) error
-	Unpair(context.Context, string, string) error
+	StartPairing(context.Context, string, string, string) error
+	ConfirmPairing(context.Context, string, string) error
+	CancelPairing(context.Context, string) error
+	UnpairDevice(context.Context, string, string) error
 }
 
 var deviceIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -25,26 +27,26 @@ var codePattern = regexp.MustCompile(`^[A-Z2-7]{10}$`)
 var savedKeyPattern = regexp.MustCompile(`^[A-Z2-7]{10}$|^[A-Z2-7]{20}$`)
 
 // HandleRequest routes the two HTTP steps: start pairing and confirm the code.
-func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, store PairingStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
+func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, dynamoDBStore PairingStore, publishMQTTTopic func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	if request.RequestContext.HTTP.Method != "POST" {
 		return response(405, `{"error":"method not allowed"}`)
 	}
 	switch request.RawPath {
 	case "/":
-		return startPairing(ctx, request, thingName, store, publish)
+		return startPairing(ctx, request, thingName, dynamoDBStore, publishMQTTTopic)
 	case "/confirm":
-		return confirmPairing(ctx, request, thingName, store, publish)
+		return confirmPairing(ctx, request, thingName, dynamoDBStore, publishMQTTTopic)
 	case "/cancel":
-		return cancelPairing(ctx, request, store)
+		return cancelPairing(ctx, request, dynamoDBStore)
 	case "/unpair":
-		return unpair(ctx, request, store)
+		return unpair(ctx, request, dynamoDBStore)
 	default:
 		return response(404, `{"error":"not found"}`)
 	}
 }
 
 // startPairing saves a temporary key, then publishes it to the door.
-func startPairing(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, store PairingStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
+func startPairing(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, dynamoDBStore PairingStore, publishMQTTTopic func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	if thingName == "" {
 		return response(500, `{"error":"door not configured"}`)
 	}
@@ -60,8 +62,8 @@ func startPairing(ctx context.Context, request events.LambdaFunctionURLRequest, 
 		log.Printf("generate pairing key: %v", err)
 		return response(500, `{"error":"could not generate key"}`)
 	}
-	if err := store.Start(ctx, input.DeviceID, thingName, key); err != nil {
-		if errors.Is(err, ErrPairingExists) {
+	if err := dynamoDBStore.StartPairing(ctx, input.DeviceID, thingName, key); err != nil {
+		if errors.Is(err, storedb.ErrPairingExists) {
 			return response(409, `{"error":"pairing already active or confirmed"}`)
 		}
 		log.Printf("save pairing: %v", err)
@@ -74,7 +76,7 @@ func startPairing(ctx context.Context, request events.LambdaFunctionURLRequest, 
 		log.Printf("encode pairing message: %v", err)
 		return response(500, `{"error":"could not encode message"}`)
 	}
-	if err := publish(ctx, "doors/"+thingName+"/pairing", payload); err != nil {
+	if err := publishMQTTTopic(ctx, "doors/"+thingName+"/pairing", payload); err != nil {
 		log.Printf("publish pairing message: %v", err)
 		return response(502, `{"error":"could not send key to IoT"}`)
 	}
@@ -82,7 +84,7 @@ func startPairing(ctx context.Context, request events.LambdaFunctionURLRequest, 
 }
 
 // confirmPairing checks the entered code and makes the shared key permanent.
-func confirmPairing(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, store PairingStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
+func confirmPairing(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, dynamoDBStore PairingStore, publishMQTTTopic func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	var input struct {
 		DeviceID string `json:"device_id"`
 		Code     string `json:"code"`
@@ -91,8 +93,8 @@ func confirmPairing(ctx context.Context, request events.LambdaFunctionURLRequest
 		!deviceIDPattern.MatchString(input.DeviceID) || !codePattern.MatchString(input.Code) {
 		return response(400, `{"error":"invalid device_id or code"}`)
 	}
-	if err := store.Confirm(ctx, input.DeviceID, input.Code); err != nil {
-		if errors.Is(err, ErrInvalidCode) {
+	if err := dynamoDBStore.ConfirmPairing(ctx, input.DeviceID, input.Code); err != nil {
+		if errors.Is(err, storedb.ErrInvalidCode) {
 			return response(400, `{"error":"invalid or expired code"}`)
 		}
 		log.Printf("confirm pairing: %v", err)
@@ -107,22 +109,22 @@ func confirmPairing(ctx context.Context, request events.LambdaFunctionURLRequest
 		log.Printf("encode pairing status: %v", err)
 		return response(200, `{"status":"synced"}`)
 	}
-	if err := publish(ctx, "doors/"+thingName+"/pairing-status", payload); err != nil {
+	if err := publishMQTTTopic(ctx, "doors/"+thingName+"/pairing-status", payload); err != nil {
 		log.Printf("publish pairing status: %v", err)
 	}
 	return response(200, `{"status":"synced"}`)
 }
 
 // cancelPairing invalidates a pending code without touching confirmed keys.
-func cancelPairing(ctx context.Context, request events.LambdaFunctionURLRequest, store PairingStore) events.LambdaFunctionURLResponse {
+func cancelPairing(ctx context.Context, request events.LambdaFunctionURLRequest, dynamoDBStore PairingStore) events.LambdaFunctionURLResponse {
 	var input struct {
 		DeviceID string `json:"device_id"`
 	}
 	if err := decodeBody(request, &input); err != nil || !deviceIDPattern.MatchString(input.DeviceID) {
 		return response(400, `{"error":"invalid device_id"}`)
 	}
-	if err := store.Cancel(ctx, input.DeviceID); err != nil {
-		if errors.Is(err, ErrPairingNotPending) {
+	if err := dynamoDBStore.CancelPairing(ctx, input.DeviceID); err != nil {
+		if errors.Is(err, storedb.ErrPairingNotPending) {
 			return response(409, `{"error":"no pending pairing to cancel"}`)
 		}
 		log.Printf("cancel pairing: %v", err)
@@ -132,7 +134,7 @@ func cancelPairing(ctx context.Context, request events.LambdaFunctionURLRequest,
 }
 
 // unpair removes a confirmed key so the same device can request a new one.
-func unpair(ctx context.Context, request events.LambdaFunctionURLRequest, store PairingStore) events.LambdaFunctionURLResponse {
+func unpair(ctx context.Context, request events.LambdaFunctionURLRequest, dynamoDBStore PairingStore) events.LambdaFunctionURLResponse {
 	var input struct {
 		DeviceID string `json:"device_id"`
 		Code     string `json:"code"`
@@ -141,8 +143,8 @@ func unpair(ctx context.Context, request events.LambdaFunctionURLRequest, store 
 		!deviceIDPattern.MatchString(input.DeviceID) || !savedKeyPattern.MatchString(input.Code) {
 		return response(400, `{"error":"invalid device_id or code"}`)
 	}
-	if err := store.Unpair(ctx, input.DeviceID, input.Code); err != nil {
-		if errors.Is(err, ErrPairingNotConfirmed) {
+	if err := dynamoDBStore.UnpairDevice(ctx, input.DeviceID, input.Code); err != nil {
+		if errors.Is(err, storedb.ErrPairingNotConfirmed) {
 			return response(409, `{"error":"confirmed pairing not found or key does not match"}`)
 		}
 		log.Printf("unpair device: %v", err)

@@ -1,4 +1,4 @@
-package http
+package dynamodb
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	awsdynamodb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
@@ -16,17 +16,11 @@ var ErrInvalidCode = errors.New("invalid or expired pairing code")
 var ErrPairingNotPending = errors.New("no pending pairing to cancel")
 var ErrPairingNotConfirmed = errors.New("confirmed pairing not found or key does not match")
 
-// DynamoStore keeps pending and confirmed pairings in one DynamoDB table.
-type DynamoStore struct {
-	Client    *dynamodb.Client
-	TableName string
-}
-
-// Start saves the key for this device until confirmation or expiry.
-func (store *DynamoStore) Start(ctx context.Context, deviceID, door, key string) error {
+// StartPairing saves the key for this device until confirmation or expiry.
+func (store *Store) StartPairing(ctx context.Context, deviceID, door, key string) error {
 	now := time.Now().Unix()
-	_, err := store.Client.PutItem(ctx, &dynamodb.PutItemInput{
-		TableName: aws.String(store.TableName),
+	_, err := store.Client.PutItem(ctx, &awsdynamodb.PutItemInput{
+		TableName: aws.String(store.PairingsTable),
 		Item: map[string]types.AttributeValue{
 			"device_id":  &types.AttributeValueMemberS{Value: deviceID},
 			"door":       &types.AttributeValueMemberS{Value: door},
@@ -51,10 +45,10 @@ func (store *DynamoStore) Start(ctx context.Context, deviceID, door, key string)
 	return err
 }
 
-// Confirm atomically verifies the code and keeps the confirmed shared key.
-func (store *DynamoStore) Confirm(ctx context.Context, deviceID, code string) error {
-	_, err := store.Client.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-		TableName: aws.String(store.TableName),
+// ConfirmPairing atomically verifies the code and keeps the confirmed shared key.
+func (store *Store) ConfirmPairing(ctx context.Context, deviceID, code string) error {
+	_, err := store.Client.UpdateItem(ctx, &awsdynamodb.UpdateItemInput{
+		TableName: aws.String(store.PairingsTable),
 		Key: map[string]types.AttributeValue{
 			"device_id": &types.AttributeValueMemberS{Value: deviceID},
 		},
@@ -79,10 +73,10 @@ func (store *DynamoStore) Confirm(ctx context.Context, deviceID, code string) er
 	return err
 }
 
-// Cancel removes only an unconfirmed pairing for this device.
-func (store *DynamoStore) Cancel(ctx context.Context, deviceID string) error {
-	_, err := store.Client.DeleteItem(ctx, &dynamodb.DeleteItemInput{
-		TableName: aws.String(store.TableName),
+// CancelPairing removes only an unconfirmed pairing for this device.
+func (store *Store) CancelPairing(ctx context.Context, deviceID string) error {
+	_, err := store.Client.DeleteItem(ctx, &awsdynamodb.DeleteItemInput{
+		TableName: aws.String(store.PairingsTable),
 		Key: map[string]types.AttributeValue{
 			"device_id": &types.AttributeValueMemberS{Value: deviceID},
 		},
@@ -101,10 +95,10 @@ func (store *DynamoStore) Cancel(ctx context.Context, deviceID string) error {
 	return err
 }
 
-// Unpair removes a confirmed pairing only when its saved key matches.
-func (store *DynamoStore) Unpair(ctx context.Context, deviceID, code string) error {
-	_, err := store.Client.DeleteItem(ctx, &dynamodb.DeleteItemInput{
-		TableName: aws.String(store.TableName),
+// UnpairDevice removes a confirmed pairing only when its saved key matches.
+func (store *Store) UnpairDevice(ctx context.Context, deviceID, code string) error {
+	_, err := store.Client.DeleteItem(ctx, &awsdynamodb.DeleteItemInput{
+		TableName: aws.String(store.PairingsTable),
 		Key: map[string]types.AttributeValue{
 			"device_id": &types.AttributeValueMemberS{Value: deviceID},
 		},
