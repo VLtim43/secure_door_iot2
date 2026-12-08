@@ -24,9 +24,9 @@ flowchart LR
 | Service | Purpose | Provisioning |
 | --- | --- | --- |
 | AWS IoT Core | Authenticated ESP32 MQTT, topics, RFID and door sync rules | Terraform creates the Thing, certificate, policy, and topic rules in `terraform/aws_iot.tf` and `terraform/aws_lambda.tf` |
-| AWS Lambda | One Go backend for RFID events and app HTTP requests | Build ZIP with `backend/build.sh`; Terraform deploys it in `terraform/aws_lambda.tf` |
-| Lambda Function URL | Public HTTPS endpoint for the Flutter app | Terraform attaches it to the Lambda in `terraform/aws_lambda.tf` |
-| DynamoDB | Allowed RFID cards, TOTP pairings, door sync windows, and door owners | Terraform creates on-demand tables in `terraform/aws_dynamodb.tf`, `terraform/aws_pairings.tf`, and `terraform/aws_door_sync.tf` |
+| AWS Lambda | One Go backend for RFID decisions and door sync | `backend/build.sh`, `terraform/aws_lambda.tf` |
+| Lambda Function URL | Public HTTPS endpoint for door sync | `terraform/aws_lambda.tf` |
+| DynamoDB | RFID allowlist, door sync windows, and owner keys | `terraform/aws_dynamodb.tf`, `terraform/aws_door_sync.tf` |
 | IAM | Limits Lambda and ESP32 permissions; allows IoT to invoke Lambda | Terraform defines roles, policies, and invocation permissions in `terraform/aws_lambda.tf` and `terraform/aws_iot.tf` |
 
 ## Door sync over Wi-Fi and AWS IoT
@@ -44,23 +44,11 @@ sequenceDiagram
     Backend-->>App: 200 Accepted with door ID
 ```
 
-The ESP32 displays the code and sends it over AWS IoT. MQTT queueing does not
-guarantee backend delivery. Lambda stores a pending two-minute sync window for
-the configured door. Cancellation or expiry ends the window.
+**Current client:** `curl` or another HTTP client. Flutter code entry and the signed challenge are pending.
 
-`POST /sync/accept` takes a JSON body with `code` (the eight-character OLED code)
-and `public_key` (a P-256 public key in standard padded Base64 of SPKI DER, with
-no PEM headers). Success returns `{"status":"accepted","door_id":"secure-door-01"}`.
-A malformed code or key returns `400`. An incorrect code, an expired, cancelled,
-or accepted sync window, or an already owned door returns `409`.
+## TOTP secret sync flow (legacy)
 
-Only the first successful request can register an owner. The endpoint is ready
-for an HTTP client; Flutter code entry and the signed challenge are still
-pending. Until the challenge is added, acceptance records the submitted key
-without verifying possession of its private key. Door sync remains separate
-from TOTP secret sync.
-
-## TOTP secret sync flow
+Go no longer serves these routes.
 
 ```mermaid
 sequenceDiagram
@@ -81,17 +69,17 @@ sequenceDiagram
 | --- | --- |
 | 1 | Request door open |
 | 2 | Show a large door sync code and blink cyan for two minutes; double-click again to cancel |
-| Hold | |
+| Hold | No action |
 
 ## MQTT topics
 
 | Topic | Sender → receiver | Purpose |
 | --- | --- | --- |
 | `doors/<door>/card-read` | ESP32 → Lambda | Request RFID decision with a `request_id` |
-| `doors/<door>/decision` | Lambda → ESP32 | Return `yes` or `no` for the matching `request_id` |
-| `doors/<door>/pairing` | Lambda → ESP32 | Display the TOTP-sync secret |
-| `doors/<door>/pairing-status` | Lambda → ESP32 | Confirm TOTP sync on the OLED |
-| `doors/<door>/sync` | ESP32 → Lambda | Announce or cancel the temporary door sync code |
+| `doors/<door>/decision` | Lambda → ESP32 | Return `yes` for an allowed UID or `no` for an unknown UID; a lookup error sends no decision |
+| `doors/<door>/sync` | ESP32 → Lambda | `start` or `cancel` with `code`, `issued_at`, and `expires_at` |
+| `doors/<door>/pairing` | IoT Core → ESP32 | Legacy TOTP display subscription; Go no longer publishes |
+| `doors/<door>/pairing-status` | IoT Core → ESP32 | Legacy TOTP confirmation subscription; Go no longer publishes |
 
 The IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route`
 (`"card-read"` or `"sync"`) from the MQTT topic before invoking Lambda.
@@ -101,9 +89,9 @@ The IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route`
 | Table | Key | Contents |
 | --- | --- | --- |
 | `secure-door-01-allowed-cards` | `RFID_UID` | Allowed card UIDs |
-| `secure-door-01-pairings` | `device_id` | Pending or confirmed device, door, shared key; pending entries expire after 2 minutes |
-| `secure-door-01-door-sync` | `door` | Temporary sync code, pending/cancelled/accepted status, and expiry |
+| `secure-door-01-door-sync` | `door` | `code`, `status` (`pending`, `cancelled`, `accepted`), `issued_at`, `expires_at` (TTL) |
 | `secure-door-01-owners` | `door` | First accepted owner public key; no TTL |
+| `secure-door-01-pairings` | `device_id` | Legacy TOTP table; unused by the current Go backend |
 
 Names use the configured `<thing_name>` prefix. After deploying, add the initial card:
 
@@ -113,31 +101,10 @@ aws dynamodb put-item --region us-east-1 \
   --item '{"RFID_UID":{"S":"21 B2 D6 06"}}'
 ```
 
-The Lambda returns `yes` when a UID exists and `no` otherwise. A DynamoDB
-lookup error does not grant access.
+## HTTP routes
 
-## Pairing HTTP trigger
+Function URL: `terraform -chdir=terraform output -raw pairing_url`
 
-Build the Lambda with `backend/build.sh`, apply Terraform, then get its
-public URL with `terraform -chdir=terraform output -raw pairing_url`.
-Send a request without AWS credentials:
-
-```bash
-DEVICE_ID="$(openssl rand -hex 16)"
-curl -X POST "$(terraform -chdir=terraform output -raw pairing_url)" \
-  -H 'Content-Type: application/json' \
-  -d "{\"device_id\":\"$DEVICE_ID\"}"
-```
-
-After reading the code on the door, confirm with `POST /confirm` and
-`{"device_id":"...","code":"..."}`. To void a pending code, send
-`POST /cancel` with `{"device_id":"..."}`. Anyone with the URL can trigger a pairing
-QR; this needs access control before using shared keys for door access.
-To replace a confirmed key, `POST /unpair` with its `device_id` and saved `code`,
-then start pairing again.
-The response confirms publication to AWS IoT, not delivery to ESP32. After
-flashing the updated firmware, ESP32 subscribes to the `pairing` topic and
-shows the received code as a QR for 30 seconds. IR RIGHT shows the text code;
-IR LEFT returns to QR. The current 10-character key is for demonstration only,
-not a strong long-term shared secret. After confirmation, Lambda publishes a
-pairing status message; ESP32 shows "Device synced" when its code matches.
+| Route | JSON body | Responses |
+| --- | --- | --- |
+| `POST /sync/accept` | `code`: eight-character OLED code; `public_key`: P-256 SPKI DER in standard padded Base64, no PEM headers | `200`: `{"status":"accepted","door_id":"secure-door-01"}`; `400`: malformed input; `409`: wrong code, unavailable window, or existing owner |
