@@ -10,10 +10,10 @@ import (
 
 // Store groups the door's DynamoDB tables behind one query interface.
 type Store struct {
-	Client        *awsdynamodb.Client
-	CardsTable    string
-	PairingsTable string
-	ClaimsTable   string
+	Client      *awsdynamodb.Client
+	CardsTable  string
+	SyncTable   string
+	OwnersTable string
 }
 
 // CardAllowed checks the allowlist with a strongly consistent read.

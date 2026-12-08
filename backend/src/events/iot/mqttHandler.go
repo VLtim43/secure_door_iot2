@@ -1,24 +1,24 @@
-package mqtt
+package iot
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"time"
+
+	"secure_door_iot2/backend/src/events/helpers"
 )
 
-var claimCodePattern = regexp.MustCompile(`^[A-HJ-NP-Z2-9]{8}$`)
-var errInvalidClaim = errors.New("invalid or expired claim announcement")
+var errInvalidSync = errors.New("invalid or expired sync announcement")
 
 const (
-	claimLifetimeSeconds = 120
-	clockSkewSeconds     = 5
-	microsPerSecond      = 1_000_000
+	syncLifetimeSeconds = 120
+	clockSkewSeconds    = 5
+	microsPerSecond     = 1_000_000
 )
 
-type ClaimEvent struct {
+type SyncDoorEvent struct {
 	Action    string `json:"action"`
 	Code      string `json:"code"`
 	ThingName string `json:"thing_name"`
@@ -42,45 +42,45 @@ type CardDecision struct {
 	Decision  string `json:"decision"`
 }
 
-type ClaimStore interface {
-	SaveClaim(context.Context, string, string, string, int64, int64) error
+type SyncStore interface {
+	SaveSyncWindow(context.Context, string, string, string, int64, int64) error
 }
 
-// validClaimWindow rejects stale, future, expired, or incorrectly timed claims.
-func validClaimWindow(issuedAt, expiresAt, now int64) bool {
+// validSyncWindow rejects stale, future, expired, or incorrectly timed announcements.
+func validSyncWindow(issuedAt, expiresAt, now int64) bool {
 	if issuedAt <= 0 {
 		return false
 	}
 
 	issuedAtSeconds := issuedAt / microsPerSecond
 	if issuedAtSeconds > now+clockSkewSeconds ||
-		issuedAtSeconds < now-claimLifetimeSeconds {
+		issuedAtSeconds < now-syncLifetimeSeconds {
 		return false
 	}
-	if expiresAt != issuedAtSeconds+claimLifetimeSeconds {
+	if expiresAt != issuedAtSeconds+syncLifetimeSeconds {
 		return false
 	}
 	return expiresAt > now
 }
 
-// HandleClaim validates short-lived announcements from the configured IoT rule.
-func HandleClaim(ctx context.Context, event ClaimEvent, expectedDoor string, dynamoDBStore ClaimStore) error {
-	if event.EventType != "mqtt-iot" || event.MQTTRoute != "claim" {
-		return errInvalidClaim
+// HandleSyncDoor validates short-lived announcements from the configured IoT rule.
+func HandleSyncDoor(ctx context.Context, event SyncDoorEvent, expectedDoor string, dynamoDBStore SyncStore) error {
+	if event.EventType != "mqtt-iot" || event.MQTTRoute != "sync" {
+		return errInvalidSync
 	}
 	if event.ThingName == "" || event.ThingName != expectedDoor {
-		return errInvalidClaim
+		return errInvalidSync
 	}
-	if !claimCodePattern.MatchString(event.Code) {
-		return errInvalidClaim
+	if !helpers.ValidSyncCode(event.Code) {
+		return errInvalidSync
 	}
-	if !validClaimWindow(event.IssuedAt, event.ExpiresAt, time.Now().Unix()) {
-		return errInvalidClaim
+	if !validSyncWindow(event.IssuedAt, event.ExpiresAt, time.Now().Unix()) {
+		return errInvalidSync
 	}
 	if event.Action != "start" && event.Action != "cancel" {
-		return fmt.Errorf("invalid claim action")
+		return fmt.Errorf("invalid sync action")
 	}
-	return dynamoDBStore.SaveClaim(ctx, event.ThingName, event.Code, event.Action, event.IssuedAt, event.ExpiresAt)
+	return dynamoDBStore.SaveSyncWindow(ctx, event.ThingName, event.Code, event.Action, event.IssuedAt, event.ExpiresAt)
 }
 
 // HandleCardRead checks the card and publishes a yes/no decision to the door.
@@ -91,14 +91,15 @@ func HandleCardRead(ctx context.Context, event CardReadEvent, cardAllowed func(c
 	}
 
 	// check on our dynamo if this card UID exists as a valid code
-	found, err := cardAllowed(ctx, event.UID)
+	cardUIDFound, err := cardAllowed(ctx, event.UID)
 
 	if err != nil {
 		return fmt.Errorf("look up card: %w", err)
 	}
 
 	decision := "no"
-	if found {
+
+	if cardUIDFound {
 		decision = "yes"
 	}
 
@@ -113,5 +114,7 @@ func HandleCardRead(ctx context.Context, event CardReadEvent, cardAllowed func(c
 	}
 
 	topic := fmt.Sprintf("doors/%s/decision", event.ThingName)
+
+	// publishes back response yes or no
 	return publishMQTTTopic(ctx, topic, payload)
 }

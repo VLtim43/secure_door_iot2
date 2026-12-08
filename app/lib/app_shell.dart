@@ -42,7 +42,7 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  // Door claiming will call this only after the backend confirms the door.
+  // Door sync will call this only after the backend confirms the door.
   Future<void> markDoorPaired(String doorId) async {
     await storage.write(key: doorIdKey, value: doorId);
     if (!mounted) return;

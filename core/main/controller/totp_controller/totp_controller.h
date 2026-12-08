@@ -11,7 +11,7 @@ bool totp_controller_parse_key(const char* payload, size_t length,
 // Validate a backend confirmation message and copy its code.
 bool totp_controller_parse_status(const char* payload, size_t length,
                                   char code[TOTP_CODE_MAX_LENGTH + 1]);
-// Keep the displayed secret and confirmation window separate from door claiming.
+// Keep the displayed secret and confirmation window separate from door sync.
 bool totp_controller_begin(const char* code, int display_seconds);
 // Return the active code while the QR/text display window remains open.
 const char* totp_controller_display_code(void);

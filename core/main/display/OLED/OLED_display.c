@@ -61,8 +61,8 @@ void oled_display_show_text(const char* text) {
   s_qrcode_visible = false;
 }
 
-// Reserve a full double-size line for the temporary door-claim code.
-void oled_display_show_claim_code(const char* code) {
+// Reserve a full double-size line for the temporary door sync code.
+void oled_display_show_sync_code(const char* code) {
   if (s_display_handle == NULL || code == NULL) {
     return;
   }

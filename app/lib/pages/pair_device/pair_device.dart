@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 class PairDevicePage extends StatelessWidget {
   const PairDevicePage({super.key, required this.onPaired});
 
-  // Backend confirmation will call this with the claimed door ID.
+  // Backend confirmation will call this with the synced door ID.
   final Future<void> Function(String doorId) onPaired;
 
   @override

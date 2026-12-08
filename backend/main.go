@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/iotdataplane"
 
 	storedb "secure_door_iot2/backend/src/dynamodb"
+	"secure_door_iot2/backend/src/events"
 )
 
 // main creates AWS clients once, then starts the shared Lambda handler.
@@ -31,13 +32,13 @@ func main() {
 
 	// initialize database
 	dynamoDBStore := &storedb.Store{
-		Client:        awsdynamodb.NewFromConfig(awsConfig),
-		CardsTable:    os.Getenv("CARDS_TABLE"),
-		PairingsTable: os.Getenv("PAIRINGS_TABLE"),
-		ClaimsTable:   os.Getenv("CLAIMS_TABLE"),
+		Client:      awsdynamodb.NewFromConfig(awsConfig),
+		CardsTable:  os.Getenv("CARDS_TABLE"),
+		SyncTable:   os.Getenv("SYNC_TABLE"),
+		OwnersTable: os.Getenv("OWNERS_TABLE"),
 	}
 
-	// Publish backend decisions and pairing updates through AWS IoT.
+	// Publish RFID decisions through AWS IoT.
 	publishMQTTTopic := func(ctx context.Context, topic string, payload []byte) error {
 		_, err := iotClient.Publish(ctx, &iotdataplane.PublishInput{
 			Topic:   aws.String(topic),
@@ -49,6 +50,6 @@ func main() {
 
 	// Both IoT rules and HTTP URLs invoke this Lambda with different event shapes.
 	lambda.Start(func(ctx context.Context, event json.RawMessage) (any, error) {
-		return eventHandler(ctx, event, dynamoDBStore, publishMQTTTopic)
+		return events.EventHandler(ctx, event, dynamoDBStore, publishMQTTTopic)
 	})
 }

@@ -271,15 +271,15 @@ int mqtt_publish_card_uid(const char* uid, const char* request_id) {
   return esp_mqtt_client_enqueue(client, topic, payload, payload_len, 1, 0, 0);
 }
 
-// Send the displayed code and its window timestamps on the door's claim topic.
-int mqtt_publish_claim(const char* action, const char* code,
-                       long long issued_at, long long expires_at) {
+// Send the displayed code and its window timestamps on the door sync topic.
+int mqtt_publish_door_sync(const char* action, const char* code,
+                           long long issued_at, long long expires_at) {
   if (!client || !mqtt_is_connected() || !action || !code) {
     return -1;
   }
   char topic[96];
   char payload[160];
-  int topic_len = snprintf(topic, sizeof(topic), "doors/%s/claim", THING_NAME);
+  int topic_len = snprintf(topic, sizeof(topic), "doors/%s/sync", THING_NAME);
   int payload_len = snprintf(
       payload, sizeof(payload),
       "{\"action\":\"%s\",\"code\":\"%s\",\"issued_at\":%lld,"

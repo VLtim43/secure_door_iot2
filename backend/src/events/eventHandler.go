@@ -1,38 +1,39 @@
-package main
+package events
 
 import (
 	"context"
 	"encoding/json"
 	"os"
 
-	"github.com/aws/aws-lambda-go/events"
+	awsevents "github.com/aws/aws-lambda-go/events"
 
 	storedb "secure_door_iot2/backend/src/dynamodb"
-	httphandler "secure_door_iot2/backend/src/http"
-	mqtthandler "secure_door_iot2/backend/src/mqtt"
+	httphandler "secure_door_iot2/backend/src/events/http"
+	"secure_door_iot2/backend/src/events/iot"
 )
 
 type iotPublisher func(context.Context, string, []byte) error
 
-// eventHandler routes the shared Lambda's HTTP and IoT event shapes.
-func eventHandler(ctx context.Context, event json.RawMessage, dynamoDBStore *storedb.Store, publishMQTTTopic iotPublisher) (any, error) {
+// EventHandler routes the shared Lambda's HTTP and IoT event shapes.
+func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBStore *storedb.Store, publishMQTTTopic iotPublisher) (any, error) {
 
 	var eventJSON struct {
 		RequestContext json.RawMessage `json:"requestContext"`
 		EventType      string          `json:"event_type"`
 		MQTTRoute      string          `json:"mqtt_route"`
 	}
+
 	if err := json.Unmarshal(event, &eventJSON); err != nil {
 		return nil, err
 	}
 
 	// if RequestContext exists it's an http event
 	if len(eventJSON.RequestContext) > 0 {
-		var request events.LambdaFunctionURLRequest
+		var request awsevents.LambdaFunctionURLRequest
 		if err := json.Unmarshal(event, &request); err != nil {
 			return nil, err
 		}
-		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), dynamoDBStore, publishMQTTTopic), nil
+		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), dynamoDBStore), nil
 	}
 
 	// mqtt iot events
@@ -41,20 +42,21 @@ func eventHandler(ctx context.Context, event json.RawMessage, dynamoDBStore *sto
 	}
 
 	switch eventJSON.MQTTRoute {
-	// door claim event
-	case "claim":
-		var claimEvent mqtthandler.ClaimEvent
-		if err := json.Unmarshal(event, &claimEvent); err != nil {
+	// Door sync event.
+	case "sync":
+		var syncEvent iot.SyncDoorEvent
+		if err := json.Unmarshal(event, &syncEvent); err != nil {
 			return nil, err
 		}
-		return nil, mqtthandler.HandleClaim(ctx, claimEvent, os.Getenv("THING_NAME"), dynamoDBStore)
+		return nil, iot.HandleSyncDoor(ctx, syncEvent, os.Getenv("THING_NAME"), dynamoDBStore)
+
 	// card read event
 	case "card-read":
-		var cardReadEvent mqtthandler.CardReadEvent
+		var cardReadEvent iot.CardReadEvent
 		if err := json.Unmarshal(event, &cardReadEvent); err != nil {
 			return nil, err
 		}
-		return nil, mqtthandler.HandleCardRead(ctx, cardReadEvent, dynamoDBStore.CardAllowed, publishMQTTTopic)
+		return nil, iot.HandleCardRead(ctx, cardReadEvent, dynamoDBStore.CardAllowed, publishMQTTTopic)
 	default:
 		return nil, os.ErrInvalid
 	}

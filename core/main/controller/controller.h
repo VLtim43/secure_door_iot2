@@ -13,8 +13,8 @@ void controller_ir_right(void);
 void controller_show_qrcode(const char* text);
 // Queue an access grant, including from the debug button.
 void controller_access_granted(void);
-// Show or clear the temporary door-claim code on the OLED.
-void controller_door_claim_code(const char* code);
+// Show or clear the temporary door sync code on the OLED.
+void controller_door_sync_code(const char* code);
 void controller_mqtt_connected(bool connected);
 // Display Wi-Fi or time-sync failures without exposing credentials.
 void controller_network_status(const char* message);

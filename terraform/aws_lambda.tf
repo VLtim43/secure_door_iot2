@@ -66,17 +66,24 @@ resource "aws_iam_role_policy" "pairings" {
   })
 }
 
-resource "aws_iam_role_policy" "claims" {
-  name = "manage-door-claims"
+resource "aws_iam_role_policy" "door_sync" {
+  name = "manage-door-sync"
   role = aws_iam_role.card_read_lambda.id
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = "dynamodb:PutItem"
-      Resource = aws_dynamodb_table.claims.arn
-    }]
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem"]
+        Resource = aws_dynamodb_table.door_sync.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = "dynamodb:PutItem"
+        Resource = aws_dynamodb_table.owners.arn
+      },
+    ]
   })
 }
 
@@ -96,7 +103,8 @@ resource "aws_lambda_function" "card_read" {
       THING_NAME     = var.thing_name
       CARDS_TABLE    = aws_dynamodb_table.allowed_cards.name
       PAIRINGS_TABLE = aws_dynamodb_table.pairings.name
-      CLAIMS_TABLE   = aws_dynamodb_table.claims.name
+      SYNC_TABLE     = aws_dynamodb_table.door_sync.name
+      OWNERS_TABLE   = aws_dynamodb_table.owners.name
     }
   }
 
@@ -105,7 +113,7 @@ resource "aws_lambda_function" "card_read" {
     aws_iam_role_policy.card_read_publish,
     aws_iam_role_policy.card_read_lookup,
     aws_iam_role_policy.pairings,
-    aws_iam_role_policy.claims,
+    aws_iam_role_policy.door_sync,
   ]
 }
 
@@ -129,10 +137,10 @@ resource "aws_lambda_permission" "from_iot" {
   source_account = data.aws_caller_identity.current.account_id
 }
 
-resource "aws_iot_topic_rule" "door_claim" {
-  name        = "door_claim"
+resource "aws_iot_topic_rule" "door_sync" {
+  name        = "door_sync"
   enabled     = true
-  sql         = "SELECT action, code, issued_at, expires_at, topic(2) AS thing_name, topic(3) AS mqtt_route, 'mqtt-iot' AS event_type FROM 'doors/${var.thing_name}/claim'"
+  sql         = "SELECT action, code, issued_at, expires_at, topic(2) AS thing_name, topic(3) AS mqtt_route, 'mqtt-iot' AS event_type FROM 'doors/${var.thing_name}/sync'"
   sql_version = "2016-03-23"
 
   lambda {
@@ -140,12 +148,12 @@ resource "aws_iot_topic_rule" "door_claim" {
   }
 }
 
-resource "aws_lambda_permission" "claim_from_iot" {
-  statement_id   = "AllowIoTDoorClaim"
+resource "aws_lambda_permission" "sync_from_iot" {
+  statement_id   = "AllowIoTDoorSync"
   action         = "lambda:InvokeFunction"
   function_name  = aws_lambda_function.card_read.function_name
   principal      = "iot.amazonaws.com"
-  source_arn     = aws_iot_topic_rule.door_claim.arn
+  source_arn     = aws_iot_topic_rule.door_sync.arn
   source_account = data.aws_caller_identity.current.account_id
 }
 

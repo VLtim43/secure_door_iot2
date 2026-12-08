@@ -15,6 +15,6 @@ bool mqtt_register_topic_handler(const char* suffix,
                                  mqtt_message_handler_t handler);
 // Publish one card scan with its request ID. Returns message ID or -1.
 int mqtt_publish_card_uid(const char* uid, const char* request_id);
-// Enqueue a claim start/cancel; returns message ID or -1 when offline.
-int mqtt_publish_claim(const char* action, const char* code,
-                       long long issued_at, long long expires_at);
+// Enqueue a door sync start/cancel; returns message ID or -1 when offline.
+int mqtt_publish_door_sync(const char* action, const char* code,
+                           long long issued_at, long long expires_at);

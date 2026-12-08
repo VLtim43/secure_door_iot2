@@ -21,7 +21,7 @@ enum {
   ERROR_FEEDBACK_US = 3000000,
   DECISION_PAYLOAD_SIZE = 256,
   QR_MAX_SECONDS = 30,
-  CLAIM_BLINK_US = 250000,
+  SYNC_BLINK_US = 250000,
 };
 
 typedef enum {
@@ -52,7 +52,7 @@ typedef struct {
 
 typedef struct {
   char code[9];
-} claim_update_t;
+} sync_update_t;
 
 typedef struct {
   servo_event_t event;
@@ -64,25 +64,25 @@ typedef struct {
 } network_update_t;
 
 static QueueHandle_t events;
-// One-slot mailbox: the latest claim start/cancel cannot be lost to a full event queue.
-static QueueHandle_t claim_updates;
+// One-slot mailbox: the latest sync start/cancel cannot be lost to a full event queue.
+static QueueHandle_t sync_updates;
 static QueueHandle_t servo_updates;
 static QueueHandle_t mqtt_updates;
 static QueueHandle_t network_updates;
 static int64_t error_feedback_until_us;
-static char claim_code[9];
-static int64_t next_claim_blink_us;
-static bool claim_led_on;
+static char sync_code[9];
+static int64_t next_sync_blink_us;
+static bool sync_led_on;
 static bool servo_open;
 static rgb_led_color_t feedback_color;
 static char main_text[48] = "Initializing...";
 static char network_state[32] = "Initializing...";
 
-// Give access feedback priority over the blinking door-claim indicator.
+// Give access feedback priority over the blinking door sync indicator.
 static void update_led(void) {
   rgb_led_color_t color = feedback_color;
-  if (color == RGB_LED_COLOR_OFF && claim_code[0]) {
-    color = claim_led_on ? RGB_LED_COLOR_CYAN : RGB_LED_COLOR_OFF;
+  if (color == RGB_LED_COLOR_OFF && sync_code[0]) {
+    color = sync_led_on ? RGB_LED_COLOR_CYAN : RGB_LED_COLOR_OFF;
   }
   rgb_led_set_color(color);
 }
@@ -93,10 +93,10 @@ static void set_feedback_color(rgb_led_color_t color) {
   update_led();
 }
 
-// Keep the claim code on screen while other messages update in the background.
+// Keep the door sync code on screen while other messages update in the background.
 static void render_main(void) {
-  if (claim_code[0]) {
-    oled_display_show_claim_code(claim_code);
+  if (sync_code[0]) {
+    oled_display_show_sync_code(sync_code);
     return;
   }
   oled_display_show_text(main_text);
@@ -128,32 +128,32 @@ static void clear_expired_error(void) {
   show_main(network_state);
 }
 
-// Apply the newest claim start/cancel even when the normal event queue is full.
-static void update_claim(void) {
-  claim_update_t update;
-  if (xQueueReceive(claim_updates, &update, 0) != pdTRUE) {
+// Apply the newest sync start/cancel even when the normal event queue is full.
+static void update_sync(void) {
+  sync_update_t update;
+  if (xQueueReceive(sync_updates, &update, 0) != pdTRUE) {
     return;
   }
-  strlcpy(claim_code, update.code, sizeof(claim_code));
+  strlcpy(sync_code, update.code, sizeof(sync_code));
   memset(&update, 0, sizeof(update));
-  claim_led_on = false;
-  next_claim_blink_us = 0;
+  sync_led_on = false;
+  next_sync_blink_us = 0;
   update_led();
   const char* totp_code = totp_controller_display_code();
-  if (!claim_code[0] && totp_code) {
+  if (!sync_code[0] && totp_code) {
     oled_display_qrcode(totp_code);
     return;
   }
   render_main();
 }
 
-// Toggle cyan claim feedback at a quarter-second interval.
-static void tick_claim(void) {
-  if (!claim_code[0] || esp_timer_get_time() < next_claim_blink_us) {
+// Toggle cyan door sync feedback at a quarter-second interval.
+static void tick_sync(void) {
+  if (!sync_code[0] || esp_timer_get_time() < next_sync_blink_us) {
     return;
   }
-  claim_led_on = !claim_led_on;
-  next_claim_blink_us = esp_timer_get_time() + CLAIM_BLINK_US;
+  sync_led_on = !sync_led_on;
+  next_sync_blink_us = esp_timer_get_time() + SYNC_BLINK_US;
   update_led();
 }
 
@@ -224,14 +224,14 @@ void controller_access_granted(void) {
   send_event(&event);
 }
 
-// Overwrite the one-slot mailbox so a cancel always supersedes a claim start.
-void controller_door_claim_code(const char* code) {
-  claim_update_t update = {0};
+// Overwrite the one-slot mailbox so a cancel always supersedes a sync start.
+void controller_door_sync_code(const char* code) {
+  sync_update_t update = {0};
   if (code && strlcpy(update.code, code, sizeof(update.code)) >=
                   sizeof(update.code)) {
     return;
   }
-  xQueueOverwrite(claim_updates, &update);
+  xQueueOverwrite(sync_updates, &update);
 }
 
 // Keep the newest MQTT connection status for the OLED icon.
@@ -311,7 +311,7 @@ static void show_qr_for_seconds(const char* text, int seconds) {
 
   error_feedback_until_us = 0;
   set_feedback_color(RGB_LED_COLOR_OFF);
-  if (!claim_code[0]) {
+  if (!sync_code[0]) {
     oled_display_qrcode(text);
   }
 }
@@ -319,7 +319,7 @@ static void show_qr_for_seconds(const char* text, int seconds) {
 // Show the current TOTP pairing code as text when the IR right key is pressed.
 static void show_pairing_text(void) {
   const char* code = totp_controller_display_code();
-  if (!code || claim_code[0]) {
+  if (!code || sync_code[0]) {
     ESP_LOGI(TAG, "RIGHT ignored: pairing display inactive");
     return;
   }
@@ -333,7 +333,7 @@ static void show_pairing_text(void) {
 // Restore the current TOTP QR code when the IR left key is pressed.
 static void show_pairing_qr(void) {
   const char* code = totp_controller_display_code();
-  if (!code || claim_code[0]) {
+  if (!code || sync_code[0]) {
     ESP_LOGI(TAG, "LEFT ignored: pairing display inactive");
     return;
   }
@@ -402,7 +402,7 @@ static void handle_rfid_result(rfid_result_t result) {
 
 // Apply mailboxes and expire timers on every controller iteration.
 static void controller_tick(void) {
-  update_claim();
+  update_sync();
   network_update_t network_update;
   if (xQueueReceive(network_updates, &network_update, 0) == pdTRUE) {
     strlcpy(network_state, network_update.message, sizeof(network_state));
@@ -429,7 +429,7 @@ static void controller_tick(void) {
   if (xQueueReceive(servo_updates, &servo_event, 0) == pdTRUE) {
     show_servo_state(&servo_event);
   }
-  tick_claim();
+  tick_sync();
 }
 
 // Serialize inputs, status updates, and OLED/LED output on one task.
@@ -489,8 +489,8 @@ static void controller_task(void* arg) {
 void controller_start(void) {
   events = xQueueCreate(8, sizeof(controller_event_t));
   configASSERT(events);
-  claim_updates = xQueueCreate(1, sizeof(claim_update_t));
-  configASSERT(claim_updates);
+  sync_updates = xQueueCreate(1, sizeof(sync_update_t));
+  configASSERT(sync_updates);
   servo_updates = xQueueCreate(1, sizeof(servo_update_t));
   configASSERT(servo_updates);
   mqtt_updates = xQueueCreate(1, sizeof(bool));

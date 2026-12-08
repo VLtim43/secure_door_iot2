@@ -10,14 +10,14 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "door_claim/door_claim.h"
+#include "door_sync/door_sync.h"
 
 enum {
   DOUBLE_CLICK_WINDOW_US = 500000,
   HOLD_THRESHOLD_US = 700000,
 };
 
-// Debounce GPIO32 and distinguish door-open clicks from door-claim double-clicks.
+// Debounce GPIO32 and distinguish door-open clicks from door sync double-clicks.
 static void debug_button_task(void* arg) {
   (void)arg;
   bool last_sample = false;
@@ -49,10 +49,10 @@ static void debug_button_task(void* arg) {
         single_click_deadline_us = 0;
       } else if (ignore_release &&
                  now - press_started_us < HOLD_THRESHOLD_US) {
-        if (door_claim_is_active()) {
-          door_claim_cancel();
+        if (door_sync_is_active()) {
+          door_sync_cancel();
         } else {
-          door_claim_start();
+          door_sync_start();
         }
       } else if (!ignore_release &&
                  now - press_started_us < HOLD_THRESHOLD_US) {
@@ -65,7 +65,7 @@ static void debug_button_task(void* arg) {
       single_click_deadline_us = 0;
       controller_access_granted();
     }
-    door_claim_tick();
+    door_sync_tick();
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }

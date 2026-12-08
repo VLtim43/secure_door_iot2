@@ -22,5 +22,5 @@
 // Servo control signal; power servo from external 5V supply with shared GND.
 #define SERVO_SIGNAL_GPIO 27
 
-// Debug button between GPIO and GND; one click opens, two start door claim.
+// Debug button between GPIO and GND; one click opens, two start door sync.
 #define BUTTON_GPIO 32
