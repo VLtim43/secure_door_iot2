@@ -4,10 +4,10 @@
 
 // Restore the saved sync state and start the controller task.
 void controller_start(void);
-// Queue a double-click request to start or cancel sync.
+// Queue a button request to start or cancel sync.
 void controller_request_sync_toggle(void);
-// Queue a test open; ignore it while syncing.
-void controller_request_debug_open(void);
+// Queue a three-click request to clear local sync state.
+void controller_clear_sync_status(void);
 // Switch an active sync code to QR.
 void controller_show_sync_qr(void);
 // Switch an active sync code to text.

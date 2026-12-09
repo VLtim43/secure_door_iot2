@@ -10,7 +10,6 @@
 #include "components/mqtt/mqtt_connect.h"
 #include "components/oled/OLED_display.h"
 #include "components/rgb_led/rgb_led.h"
-#include "components/servo/servo.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -39,7 +38,7 @@ typedef enum {
 
 typedef enum {
   EVENT_SYNC_TOGGLE,
-  EVENT_DEBUG_OPEN,
+  EVENT_CLEAR_SYNC,
   EVENT_SHOW_QR,
   EVENT_SHOW_TEXT,
   EVENT_SYNC_STATUS,
@@ -81,15 +80,14 @@ static void queue_controller_event(const controller_event_t* event) {
   }
 }
 
-// Send double-click to the task that owns the sync window.
+// Send button request to the task that owns the sync window.
 void controller_request_sync_toggle(void) {
   controller_event_t event = {.type = EVENT_SYNC_TOGGLE};
   queue_controller_event(&event);
 }
 
-// Request a test open; the controller ignores it during an active sync.
-void controller_request_debug_open(void) {
-  controller_event_t event = {.type = EVENT_DEBUG_OPEN};
+void controller_clear_sync_status(void) {
+  controller_event_t event = {.type = EVENT_CLEAR_SYNC};
   queue_controller_event(&event);
 }
 
@@ -164,6 +162,25 @@ static bool save_sync_status_to_nvs(void) {
   nvs_close(storage);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "NVS sync save failed: %s", esp_err_to_name(err));
+  }
+  return err == ESP_OK;
+}
+
+// Erase only the local sync flag; the backend owner is managed separately.
+static bool clear_saved_sync_status(void) {
+  nvs_handle_t storage;
+  esp_err_t err = nvs_open("door", NVS_READWRITE, &storage);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "NVS open failed: %s", esp_err_to_name(err));
+    return false;
+  }
+  err = nvs_erase_key(storage, "synced");
+  if (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) {
+    err = nvs_commit(storage);
+  }
+  nvs_close(storage);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "NVS sync clear failed: %s", esp_err_to_name(err));
   }
   return err == ESP_OK;
 }
@@ -257,6 +274,20 @@ static void complete_sync(void) {
   oled_display_show_text("Device synced");
 }
 
+// Clear local sync state after the user manually removes backend ownership.
+static void forget_sync_status(void) {
+  if (door_state == DOOR_SYNCING) {
+    cancel_sync_window(true);
+  }
+  if (!clear_saved_sync_status()) {
+    oled_display_show_text("Sync reset failed");
+    return;
+  }
+  door_state = DOOR_UNSYNCED;
+  oled_display_show_text("Not synced");
+  ESP_LOGI(TAG, "Local sync status cleared");
+}
+
 // Accept only a timely MQTT status that matches the displayed code.
 static void handle_mqtt_sync_status(const char* payload, size_t length) {
   if (door_state != DOOR_SYNCING) {
@@ -289,12 +320,12 @@ static void handle_controller_event(const controller_event_t* event) {
         start_sync_window();
       } else if (door_state == DOOR_SYNCING) {
         cancel_sync_window(true);
+      } else {
+        ESP_LOGI(TAG, "Sync button ignored: already synced");
       }
       break;
-    case EVENT_DEBUG_OPEN:
-      if (door_state != DOOR_SYNCING) {
-        servo_request_open();
-      }
+    case EVENT_CLEAR_SYNC:
+      forget_sync_status();
       break;
     case EVENT_SHOW_QR:
     case EVENT_SHOW_TEXT:

@@ -48,17 +48,16 @@ sequenceDiagram
 **Current client:** `curl` or another HTTP client. Flutter code entry and the signed challenge are pending.
 
 ESP32 saves accepted state in NVS after the matching MQTT confirmation.
-Current firmware builds only the sync flow; RFID component source and backend
-rules remain, but card scanning is not started. Debug single-click still opens
-the servo for testing outside an active sync window. IR left/right switches
-the setup code between QR and text.
+Current firmware builds only the sync flow; RFID and servo component sources
+remain, but card scanning and debug door opening are not started. IR left/right
+switches the setup code between QR and text.
 
 ## Debug button
 
 | Clicks | Action |
 | --- | --- |
-| 1 | Request door open |
-| 2 | Show a large door sync code and blink cyan for two minutes; double-click again to cancel |
+| 1 | Start sync when unsynced; cancel sync when syncing |
+| 3 | Clear local sync status; manually remove backend owner before resync |
 | Hold | No action |
 
 ## MQTT topics

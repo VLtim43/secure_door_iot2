@@ -7,16 +7,19 @@
 #include "controller/controller.h"
 #include "driver/gpio.h"
 #include "esp_err.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-// 1. Debounce the button and distinguish a click, double-click, or hold.
-// 2. Send a debug-open or sync-toggle request to the controller.
+static const char* TAG = "debug_button";
+
+// 1. Debounce the button and distinguish a short press from a hold.
+// 2. Send one sync-toggle request for each short press.
 // 3. Ignore holds.
 
 enum {
-  DOUBLE_CLICK_WINDOW_US = 500000,
+  MULTI_CLICK_WINDOW_US = 500000,
   HOLD_THRESHOLD_US = 700000,
   BUTTON_POLL_MS = 20,
   DEBOUNCE_SAMPLES = 2,
@@ -24,30 +27,31 @@ enum {
 
 typedef struct {
   int64_t press_started_us;
-  int64_t single_click_deadline_us;
-  bool second_press;
+  int64_t click_deadline_us;
+  unsigned click_count;
 } button_gesture_t;
 
-// A second press suppresses the first click; a long release triggers nothing.
+// A short release counts clicks; three clicks clear local sync state.
 static void handle_button_edge(button_gesture_t* gesture, bool pressed,
                                int64_t now) {
   if (pressed) {
     gesture->press_started_us = now;
-    gesture->second_press = gesture->single_click_deadline_us != 0;
-    gesture->single_click_deadline_us = 0;
     return;
   }
   if (now - gesture->press_started_us >= HOLD_THRESHOLD_US) {
     return;
   }
-  if (gesture->second_press) {
-    controller_request_sync_toggle();
-    return;
+  gesture->click_count++;
+  gesture->click_deadline_us = now + MULTI_CLICK_WINDOW_US;
+  if (gesture->click_count == 3) {
+    ESP_LOGI(TAG, "Button triple click");
+    gesture->click_count = 0;
+    gesture->click_deadline_us = 0;
+    controller_clear_sync_status();
   }
-  gesture->single_click_deadline_us = now + DOUBLE_CLICK_WINDOW_US;
 }
 
-// Debounce GPIO32 and distinguish door-open clicks from door sync double-clicks.
+// Debounce GPIO32 and toggle sync on each short press.
 static void debug_button_task(void* arg) {
   (void)arg;
   bool last_sample = false;
@@ -72,10 +76,14 @@ static void debug_button_task(void* arg) {
       stable_pressed = pressed;
       handle_button_edge(&gesture, pressed, now);
     }
-    if (gesture.single_click_deadline_us &&
-        now >= gesture.single_click_deadline_us && !pressed) {
-      gesture.single_click_deadline_us = 0;
-      controller_request_debug_open();
+    if (gesture.click_count && gesture.click_deadline_us &&
+        now >= gesture.click_deadline_us && !pressed) {
+      if (gesture.click_count == 1) {
+        ESP_LOGI(TAG, "Button short press");
+        controller_request_sync_toggle();
+      }
+      gesture.click_count = 0;
+      gesture.click_deadline_us = 0;
     }
     vTaskDelay(pdMS_TO_TICKS(BUTTON_POLL_MS));
   }
