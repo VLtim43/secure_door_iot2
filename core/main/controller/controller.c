@@ -1,0 +1,370 @@
+#include "controller.h"
+
+#include <inttypes.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/time.h>
+
+#include "cJSON.h"
+#include "components/mqtt/mqtt_connect.h"
+#include "components/oled/OLED_display.h"
+#include "components/rgb_led/rgb_led.h"
+#include "components/servo/servo.h"
+#include "esp_err.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "nvs.h"
+
+static const char* TAG = "controller";
+static const char SYNC_ALPHABET[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+enum {
+  SYNC_CODE_LENGTH = 1,
+  SYNC_WINDOW_SECONDS = 120,
+  MICROS_PER_SECOND = 1000000,
+  POLL_MS = 50,
+  BLINK_US = 250000,
+  MAX_SYNC_STATUS_LENGTH = 256,
+};
+
+typedef enum {
+  DOOR_UNSYNCED,
+  DOOR_SYNCING,
+  DOOR_SYNCED,
+} door_state_t;
+
+typedef enum {
+  EVENT_SYNC_TOGGLE,
+  EVENT_DEBUG_OPEN,
+  EVENT_SHOW_QR,
+  EVENT_SHOW_TEXT,
+  EVENT_SYNC_STATUS,
+  EVENT_MQTT_CONNECTION,
+  EVENT_NETWORK_STATUS,
+} event_type_t;
+
+typedef struct {
+  event_type_t type;
+  union {
+    struct {
+      char payload[MAX_SYNC_STATUS_LENGTH];
+      size_t length;
+    } sync_status;
+    char status[32];
+    bool connected;
+  } data;
+} controller_event_t;
+
+typedef struct {
+  char code[SYNC_CODE_LENGTH + 1];
+  int64_t deadline_us;
+  int64_t issued_at_us;
+  int64_t expires_at_s;
+} sync_window_t;
+
+static QueueHandle_t events;
+// Controller task alone owns this state and all OLED/RGB writes.
+static door_state_t door_state;
+static sync_window_t sync_window;
+static bool show_qr;
+static bool cyan_on;
+static int64_t next_blink_us;
+
+// Queue input without blocking its button, MQTT, or Wi-Fi producer.
+static void queue_controller_event(const controller_event_t* event) {
+  if (!events || xQueueSend(events, event, 0) != pdTRUE) {
+    ESP_LOGW(TAG, "Controller event queue full");
+  }
+}
+
+// Send double-click to the task that owns the sync window.
+void controller_request_sync_toggle(void) {
+  controller_event_t event = {.type = EVENT_SYNC_TOGGLE};
+  queue_controller_event(&event);
+}
+
+// Request a test open; the controller ignores it during an active sync.
+void controller_request_debug_open(void) {
+  controller_event_t event = {.type = EVENT_DEBUG_OPEN};
+  queue_controller_event(&event);
+}
+
+// Ask for the active sync code to be shown as QR.
+void controller_show_sync_qr(void) {
+  controller_event_t event = {.type = EVENT_SHOW_QR};
+  queue_controller_event(&event);
+}
+
+// Ask for the active sync code to be shown as text.
+void controller_show_sync_text(void) {
+  controller_event_t event = {.type = EVENT_SHOW_TEXT};
+  queue_controller_event(&event);
+}
+
+// Update the OLED connection icon from the controller task.
+void controller_update_mqtt_connection(bool connected) {
+  controller_event_t event = {.type = EVENT_MQTT_CONNECTION};
+  event.data.connected = connected;
+  queue_controller_event(&event);
+}
+
+// Show Wi-Fi/MQTT status only when no sync code is on screen.
+void controller_show_network_status(const char* message) {
+  if (!message) {
+    return;
+  }
+  controller_event_t event = {.type = EVENT_NETWORK_STATUS};
+  if (strlcpy(event.data.status, message, sizeof(event.data.status)) >=
+      sizeof(event.data.status)) {
+    return;
+  }
+  queue_controller_event(&event);
+}
+
+// Copy MQTT sync status into the event queue; parse it on the controller task.
+static void on_mqtt_sync_status(const char* payload, size_t length) {
+  if (!payload || length == 0 || length > MAX_SYNC_STATUS_LENGTH) {
+    ESP_LOGW(TAG, "Invalid sync reply length");
+    return;
+  }
+  controller_event_t event = {.type = EVENT_SYNC_STATUS};
+  memcpy(event.data.sync_status.payload, payload, length);
+  event.data.sync_status.length = length;
+  queue_controller_event(&event);
+}
+
+// Check the saved sync status in NVS at startup.
+static bool check_saved_sync_status(void) {
+  nvs_handle_t storage;
+  if (nvs_open("door", NVS_READONLY, &storage) != ESP_OK) {
+    return false;
+  }
+  uint8_t saved = 0;
+  bool synced = nvs_get_u8(storage, "synced", &saved) == ESP_OK && saved == 1;
+  nvs_close(storage);
+  return synced;
+}
+
+// Save an accepted sync to NVS so it survives a restart.
+static bool save_sync_status_to_nvs(void) {
+  nvs_handle_t storage;
+  esp_err_t err = nvs_open("door", NVS_READWRITE, &storage);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "NVS open failed: %s", esp_err_to_name(err));
+    return false;
+  }
+  err = nvs_set_u8(storage, "synced", 1);
+  if (err == ESP_OK) {
+    err = nvs_commit(storage);
+  }
+  nvs_close(storage);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "NVS sync save failed: %s", esp_err_to_name(err));
+  }
+  return err == ESP_OK;
+}
+
+// Render the current sync code using the selected text or QR view.
+static void render_sync_code(void) {
+  if (show_qr) {
+    oled_display_qrcode(sync_window.code);
+    return;
+  }
+  oled_display_show_sync_code(sync_window.code);
+}
+
+// Queue a sync start/cancel message with the same code and window timestamps.
+static bool publish_sync_window(const char* action) {
+  char payload[160];
+  int length =
+      snprintf(payload, sizeof(payload),
+               "{\"action\":\"%s\",\"code\":\"%s\",\"issued_at\":%" PRId64
+               ",\"expires_at\":%" PRId64 "}",
+               action, sync_window.code, sync_window.issued_at_us,
+               sync_window.expires_at_s);
+  return length > 0 && (size_t)length < sizeof(payload) &&
+         mqtt_enqueue("sync", payload, (size_t)length);
+}
+
+// Clear the code, deadline, and cyan LED when the window ends.
+static void clear_sync_window(void) {
+  sync_window = (sync_window_t){0};
+  cyan_on = false;
+  next_blink_us = 0;
+  rgb_led_set_color(RGB_LED_COLOR_OFF);
+}
+
+// Create a code, queue it to MQTT, then display it for two minutes.
+static void start_sync_window(void) {
+  if (!mqtt_is_connected()) {
+    oled_display_show_text("Sync unavailable");
+    return;
+  }
+
+  sync_window_t new_window = {0};
+  uint8_t random_bytes[SYNC_CODE_LENGTH];
+  esp_fill_random(random_bytes, sizeof(random_bytes));
+  for (int i = 0; i < SYNC_CODE_LENGTH; i++) {
+    new_window.code[i] = SYNC_ALPHABET[random_bytes[i] & 31];
+  }
+
+  struct timeval now;
+  if (gettimeofday(&now, NULL) != 0) {
+    oled_display_show_text("Sync unavailable");
+    return;
+  }
+  new_window.issued_at_us =
+      (int64_t)now.tv_sec * MICROS_PER_SECOND + now.tv_usec;
+  new_window.expires_at_s = (int64_t)now.tv_sec + SYNC_WINDOW_SECONDS;
+  sync_window = new_window;
+  if (!publish_sync_window("start")) {
+    clear_sync_window();
+    oled_display_show_text("Sync unavailable");
+    return;
+  }
+
+  sync_window.deadline_us =
+      esp_timer_get_time() + (int64_t)SYNC_WINDOW_SECONDS * MICROS_PER_SECOND;
+  door_state = DOOR_SYNCING;
+  show_qr = false;
+  render_sync_code();
+  ESP_LOGI(TAG, "Sync started");
+}
+
+// Cancel or expire the window and return to the unsynced screen.
+// Cancel active sync and show whether user cancelled or timeout ended it.
+static void cancel_sync_window(bool user_cancelled) {
+  if (!publish_sync_window("cancel")) {
+    ESP_LOGW(TAG, "Could not queue cancel; backend window will expire");
+  }
+  clear_sync_window();
+  door_state = DOOR_UNSYNCED;
+  oled_display_show_text(user_cancelled ? "Sync canceled" : "Sync expired");
+}
+
+// Persist a matching backend acceptance before entering the synced state.
+static void complete_sync(void) {
+  if (!save_sync_status_to_nvs()) {
+    oled_display_show_text("Sync save failed");
+    return;
+  }
+  clear_sync_window();
+  door_state = DOOR_SYNCED;
+  oled_display_show_text("Device synced");
+}
+
+// Accept only a timely MQTT status that matches the displayed code.
+static void handle_mqtt_sync_status(const char* payload, size_t length) {
+  if (door_state != DOOR_SYNCING) {
+    return;
+  }
+  if (esp_timer_get_time() >= sync_window.deadline_us) {
+    cancel_sync_window(false);
+    return;
+  }
+  cJSON* message = cJSON_ParseWithLength(payload, length);
+  if (!message) {
+    return;
+  }
+  const char* status = cJSON_GetStringValue(
+      cJSON_GetObjectItemCaseSensitive(message, "status"));
+  const char* code = cJSON_GetStringValue(
+      cJSON_GetObjectItemCaseSensitive(message, "code"));
+  if (status && code && strcmp(status, "accepted") == 0 &&
+      strcmp(code, sync_window.code) == 0) {
+    complete_sync();
+  }
+  cJSON_Delete(message);
+}
+
+// Route inputs according to the current sync state.
+static void handle_controller_event(const controller_event_t* event) {
+  switch (event->type) {
+    case EVENT_SYNC_TOGGLE:
+      if (door_state == DOOR_UNSYNCED) {
+        start_sync_window();
+      } else if (door_state == DOOR_SYNCING) {
+        cancel_sync_window(true);
+      }
+      break;
+    case EVENT_DEBUG_OPEN:
+      if (door_state != DOOR_SYNCING) {
+        servo_request_open();
+      }
+      break;
+    case EVENT_SHOW_QR:
+    case EVENT_SHOW_TEXT:
+      if (door_state == DOOR_SYNCING) {
+        show_qr = event->type == EVENT_SHOW_QR;
+        render_sync_code();
+      }
+      break;
+    case EVENT_SYNC_STATUS:
+      handle_mqtt_sync_status(event->data.sync_status.payload,
+                              event->data.sync_status.length);
+      break;
+    case EVENT_MQTT_CONNECTION:
+      oled_display_set_mqtt_connected(event->data.connected);
+      if (event->data.connected && door_state != DOOR_SYNCING) {
+        oled_display_show_text("AWS connected");
+      }
+      break;
+    case EVENT_NETWORK_STATUS:
+      if (door_state != DOOR_SYNCING) {
+        oled_display_show_text(event->data.status);
+      }
+      break;
+  }
+}
+
+// End the window locally when its monotonic two-minute deadline passes.
+static void check_sync_timeout(void) {
+  if (door_state == DOOR_SYNCING &&
+      esp_timer_get_time() >= sync_window.deadline_us) {
+    cancel_sync_window(false);
+  }
+}
+
+// Blink cyan while the code remains active.
+static void blink_sync_led(void) {
+  int64_t now = esp_timer_get_time();
+  if (door_state != DOOR_SYNCING || now < next_blink_us) {
+    return;
+  }
+  cyan_on = !cyan_on;
+  rgb_led_set_color(cyan_on ? RGB_LED_COLOR_CYAN : RGB_LED_COLOR_OFF);
+  next_blink_us = now + BLINK_US;
+}
+
+// Process one input at a time, then check sync timeout and LED timing.
+static void controller_task(void* arg) {
+  (void)arg;
+  controller_event_t event;
+  while (true) {
+    if (xQueueReceive(events, &event, pdMS_TO_TICKS(POLL_MS)) == pdTRUE) {
+      handle_controller_event(&event);
+    }
+    check_sync_timeout();
+    blink_sync_led();
+  }
+}
+
+// Restore saved sync state, register MQTT status, and start the event loop.
+void controller_start(void) {
+  door_state = check_saved_sync_status() ? DOOR_SYNCED : DOOR_UNSYNCED;
+  oled_display_show_text(door_state == DOOR_SYNCED ? "Ready" : "Not synced");
+
+  events = xQueueCreate(12, sizeof(controller_event_t));
+  ESP_ERROR_CHECK(events ? ESP_OK : ESP_ERR_NO_MEM);
+  ESP_ERROR_CHECK(mqtt_register_topic_handler("sync-status", on_mqtt_sync_status)
+                      ? ESP_OK
+                      : ESP_FAIL);
+  ESP_ERROR_CHECK(xTaskCreate(controller_task, "controller", 4096, NULL, 5,
+                              NULL) == pdPASS
+                      ? ESP_OK
+                      : ESP_ERR_NO_MEM);
+}

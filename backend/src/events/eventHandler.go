@@ -33,7 +33,7 @@ func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBClient *dy
 		if err := json.Unmarshal(event, &request); err != nil {
 			return nil, err
 		}
-		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync), nil
+		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync, publishMQTTTopic), nil
 	}
 
 	// mqtt iot events

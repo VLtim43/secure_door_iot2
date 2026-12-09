@@ -8,7 +8,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"strings"
 
 	"github.com/aws/aws-lambda-go/events"
 
@@ -23,20 +25,20 @@ type SyncAcceptor interface {
 }
 
 // HandleRequest checks the method and sends POST /sync/accept to handleSync.
-func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries SyncAcceptor) events.LambdaFunctionURLResponse {
+func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries SyncAcceptor, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	if request.RequestContext.HTTP.Method != "POST" {
 		return response(405, `{"error":"method not allowed"}`)
 	}
 	switch request.RawPath {
 	case "/sync/accept":
-		return handleSync(ctx, request, thingName, doorSyncQueries)
+		return handleSync(ctx, request, thingName, doorSyncQueries, publish)
 	default:
 		return response(404, `{"error":"not found"}`)
 	}
 }
 
 // handleSync validates the submitted code and key, then accepts the sync through DynamoDB.
-func handleSync(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries SyncAcceptor) events.LambdaFunctionURLResponse {
+func handleSync(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries SyncAcceptor, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	if thingName == "" {
 		return response(500, `{"error":"door not configured"}`)
 	}
@@ -45,6 +47,9 @@ func handleSync(ctx context.Context, request events.LambdaFunctionURLRequest, th
 		Code      string `json:"code"`
 		PublicKey string `json:"public_key"`
 	}
+
+	// Sync codes are case-insensitive when entered by the user.
+	input.Code = strings.ToUpper(input.Code)
 
 	// Check the submitted code's format before matching it against the door's sync window.
 	if err := decodeBody(request, &input); err != nil || !helpers.ValidSyncCode(input.Code) {
@@ -65,6 +70,19 @@ func handleSync(ctx context.Context, request events.LambdaFunctionURLRequest, th
 		// Log unexpected database errors without returning details to the client.
 		log.Printf("accept sync: %v", err)
 		return response(500, `{"error":"could not accept sync"}`)
+	}
+
+	// Notify the ESP over its MQTT subscription, not through the app.
+	notice, err := json.Marshal(struct {
+		Status string `json:"status"`
+		Code   string `json:"code"`
+	}{Status: "accepted", Code: input.Code})
+	if err != nil {
+		return response(500, `{"error":"could not encode sync status"}`)
+	}
+	if err := publish(ctx, fmt.Sprintf("doors/%s/sync-status", thingName), notice); err != nil {
+		log.Printf("publish sync status: %v", err)
+		return response(502, `{"error":"sync saved but door notification failed"}`)
 	}
 
 	// Return the door ID after the owner record has been saved.

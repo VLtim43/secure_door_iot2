@@ -134,5 +134,5 @@ void oled_display_start(void) {
   ssd1306_config_t display_config = I2C_SSD1306_128x64_CONFIG_DEFAULT;
   ESP_ERROR_CHECK(ssd1306_init(bus_handle, &display_config, &s_display_handle));
   ESP_LOGI(TAG, "ready on SDA=%d SCL=%d", OLED_I2C_SDA_GPIO, OLED_I2C_SCL_GPIO);
-  oled_display_show_text("Initializing...");
+  oled_display_show_text("Initializing");
 }

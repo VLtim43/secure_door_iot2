@@ -9,7 +9,7 @@
 #include "driver/rmt_rx.h"
 #include "esp_err.h"
 #include "esp_log.h"
-#include "flows/controller/controller.h"
+#include "controller/controller.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -200,9 +200,9 @@ static void ir_remote_task(void* arg) {
     ESP_LOGI(TAG, "key=%s raw=0x%08lX", ir_remote_key_name(raw_code),
              (unsigned long)raw_code);
     if (raw_code == IR_CODE_LEFT) {
-      controller_ir_left();
+      controller_show_sync_qr();
     } else if (raw_code == IR_CODE_RIGHT) {
-      controller_ir_right();
+      controller_show_sync_text();
     }
   }
 }

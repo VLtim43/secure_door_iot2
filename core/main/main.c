@@ -2,14 +2,13 @@
 #include "components/ir/ir_remote.h"
 #include "components/mqtt/mqtt_connect.h"
 #include "components/oled/OLED_display.h"
-#include "components/rfid/rfid.h"
 #include "components/rgb_led/rgb_led.h"
 #include "components/servo/servo.h"
 #include "esp_err.h"
-#include "flows/controller/controller.h"
+#include "controller/controller.h"
 #include "nvs_flash.h"
 
-// Prepare persistent storage for the ESP-IDF Wi-Fi stack.
+// Prepare NVS for Wi-Fi and the saved door sync status.
 static void init_nvs(void) {
   esp_err_t err = nvs_flash_init();
   if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
@@ -30,6 +29,5 @@ void app_main(void) {
   controller_start();
   debug_button_start();
   ir_remote_start();
-  rfid_start();
   mqtt_start();
 }

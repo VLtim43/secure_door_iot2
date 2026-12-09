@@ -10,7 +10,7 @@
 #include "esp_err.h"
 #include "esp_event.h"
 #include "esp_log.h"
-#include "flows/controller/controller.h"
+#include "controller/controller.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
@@ -113,7 +113,7 @@ static void mqtt_event_handler(void* arg, esp_event_base_t base,
   (void)base;
   if (event_id == MQTT_EVENT_CONNECTED) {
     xEventGroupSetBits(mqtt_events, MQTT_CONNECTED);
-    controller_mqtt_connected(true);
+    controller_update_mqtt_connection(true);
     gpio_set_level(MQTT_STATUS_LED_GPIO, 1);
     ESP_LOGI(TAG, "Connected to AWS IoT");
     for (size_t i = 0; i < topic_handler_count; i++) {
@@ -127,8 +127,8 @@ static void mqtt_event_handler(void* arg, esp_event_base_t base,
   if (event_id == MQTT_EVENT_DISCONNECTED) {
     incoming_handler = NULL;
     xEventGroupClearBits(mqtt_events, MQTT_CONNECTED);
-    controller_mqtt_connected(false);
-    controller_show_status("AWS offline");
+    controller_update_mqtt_connection(false);
+    controller_show_network_status("AWS offline");
     gpio_set_level(MQTT_STATUS_LED_GPIO, 0);
     ESP_LOGW(TAG, "MQTT disconnected; reconnecting automatically");
     return;
@@ -149,7 +149,7 @@ static void start_mqtt_task(void* arg) {
   (void)arg;
 
   wifi_clock_wait_for_sync();
-  controller_show_status("Connecting AWS...");
+  controller_show_network_status("Connecting AWS");
   ESP_ERROR_CHECK(esp_mqtt_client_start(client));
   vTaskDelete(NULL);
 }

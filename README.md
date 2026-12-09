@@ -36,32 +36,22 @@ sequenceDiagram
     participant ESP as ESP32
     participant App as Flutter App
     participant Backend
-    Note over ESP: Double-click shows a one-time code for two minutes
+    Note over ESP: Unsynced until double-click shows a one-time code for two minutes
     ESP->>Backend: Announce code over authenticated AWS IoT
     Note over App: Enter code and generate key pair
     App->>Backend: POST /sync/accept with code and public key
     Note over Backend: Accept the pending sync and save the owner key atomically
+    Backend->>ESP: MQTT sync-status: accepted with matching code
     Backend-->>App: 200 Accepted with door ID
 ```
 
 **Current client:** `curl` or another HTTP client. Flutter code entry and the signed challenge are pending.
 
-## TOTP secret sync flow (legacy)
-
-Go no longer serves these routes.
-
-```mermaid
-sequenceDiagram
-    participant App as Flutter App
-    participant Backend
-    App->>Backend: POST / (device_id)
-    Note over Backend: Save pending key and send to ESP32
-    Backend-->>App: 202 Request sent
-    Note over App: Enter code shown on ESP32
-    App->>Backend: POST /confirm (device_id, code)
-    Note over Backend: Verify key, save it and notify ESP32
-    Backend-->>App: 200 Synced
-```
+ESP32 saves accepted state in NVS after the matching MQTT confirmation.
+Current firmware builds only the sync flow; RFID component source and backend
+rules remain, but card scanning is not started. Debug single-click still opens
+the servo for testing outside an active sync window. IR left/right switches
+the setup code between QR and text.
 
 ## Debug button
 
@@ -75,11 +65,10 @@ sequenceDiagram
 
 | Topic | Sender → receiver | Purpose |
 | --- | --- | --- |
-| `doors/<door>/card-read` | ESP32 → Lambda | Request RFID decision with a `request_id` |
-| `doors/<door>/decision` | Lambda → ESP32 | Return `yes` for an allowed UID or `no` for an unknown UID; a lookup error sends no decision |
+| `doors/<door>/card-read` | ESP32 → Lambda | Existing backend RFID route; not used by current sync-only firmware build |
+| `doors/<door>/decision` | Lambda → ESP32 | Existing backend RFID decision route; not subscribed by current firmware build |
 | `doors/<door>/sync` | ESP32 → Lambda | `start` or `cancel` with `code`, `issued_at`, and `expires_at` |
-| `doors/<door>/pairing` | IoT Core → ESP32 | Legacy TOTP display subscription; Go no longer publishes |
-| `doors/<door>/pairing-status` | IoT Core → ESP32 | Legacy TOTP confirmation subscription; Go no longer publishes |
+| `doors/<door>/sync-status` | Lambda → ESP32 | `accepted` with matching `code` after owner saved |
 
 The IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route`
 (`"card-read"` or `"sync"`) from the MQTT topic before invoking Lambda.
@@ -91,7 +80,7 @@ The IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route`
 | `secure-door-01-allowed-cards` | `RFID_UID` | Allowed card UIDs |
 | `secure-door-01-door-sync` | `door` | `code`, `status` (`pending`, `cancelled`, `accepted`), `issued_at`, `expires_at` (TTL) |
 | `secure-door-01-owners` | `door` | First accepted owner public key; no TTL |
-| `secure-door-01-pairings` | `device_id` | Legacy TOTP table; unused by the current Go backend |
+| `secure-door-01-pairings` | `device_id` | Legacy unused table; retained to avoid destroying existing data |
 
 Names use the configured `<thing_name>` prefix. After deploying, add the initial card:
 
@@ -107,4 +96,10 @@ Function URL: `terraform -chdir=terraform output -raw pairing_url`
 
 | Route | JSON body | Responses |
 | --- | --- | --- |
-| `POST /sync/accept` | `code`: eight-character OLED code; `public_key`: P-256 SPKI DER in standard padded Base64, no PEM headers | `200`: `{"status":"accepted","door_id":"secure-door-01"}`; `400`: malformed input; `409`: wrong code, unavailable window, or existing owner |
+| `POST /sync/accept` | `code`: one-character OLED code; `public_key`: P-256 SPKI DER in standard padded Base64, no PEM headers | `200`: `{"status":"accepted","door_id":"secure-door-01"}`; `400`: malformed input; `409`: wrong code, unavailable window, or existing owner; `502`: owner saved but MQTT notification failed |
+
+## TODO
+
+- Complete app/curl ↔ backend ↔ ESP32 sync flow, including private-key challenge proof.
+- Restore RFID access flow after sync.
+- Define device lifecycle: heartbeat/offline status, reset, inactivity expiry, and resync behavior.

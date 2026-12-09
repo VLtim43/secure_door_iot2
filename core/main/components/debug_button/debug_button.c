@@ -4,13 +4,16 @@
 #include <stdint.h>
 
 #include "config/pins.h"
+#include "controller/controller.h"
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_timer.h"
-#include "flows/controller/controller.h"
-#include "flows/controller/door_sync/door_sync.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+// 1. Debounce the button and distinguish a click, double-click, or hold.
+// 2. Send a debug-open or sync-toggle request to the controller.
+// 3. Ignore holds.
 
 enum {
   DOUBLE_CLICK_WINDOW_US = 500000,
@@ -38,7 +41,7 @@ static void handle_button_edge(button_gesture_t* gesture, bool pressed,
     return;
   }
   if (gesture->second_press) {
-    door_sync_toggle();
+    controller_request_sync_toggle();
     return;
   }
   gesture->single_click_deadline_us = now + DOUBLE_CLICK_WINDOW_US;
@@ -72,9 +75,8 @@ static void debug_button_task(void* arg) {
     if (gesture.single_click_deadline_us &&
         now >= gesture.single_click_deadline_us && !pressed) {
       gesture.single_click_deadline_us = 0;
-      controller_access_granted();
+      controller_request_debug_open();
     }
-    stop_sync(false);
     vTaskDelay(pdMS_TO_TICKS(BUTTON_POLL_MS));
   }
 }

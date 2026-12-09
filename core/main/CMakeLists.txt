@@ -1,15 +1,11 @@
 idf_component_register(
   SRCS
     "main.c"
-    "flows/controller/controller.c"
-    "flows/controller/door_sync/door_sync.c"
-    "flows/controller/rfid_controller/rfid_controller.c"
-    "flows/controller/totp_controller/totp_controller.c"
+    "controller/controller.c"
     "components/debug_button/debug_button.c"
     "components/ir/ir_remote.c"
     "components/mqtt/mqtt_connect.c"
     "components/oled/OLED_display.c"
-    "components/rfid/rfid.c"
     "components/rgb_led/rgb_led.c"
     "components/servo/servo.c"
     "components/wifi/wifi_clock.c"

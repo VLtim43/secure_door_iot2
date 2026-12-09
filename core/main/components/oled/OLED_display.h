@@ -6,7 +6,7 @@
 void oled_display_start(void);
 // Show main screen: MQTT icon plus text, up to seven 16-character lines.
 void oled_display_show_text(const char* text);
-// Show the 8-character door sync code on a dedicated 2x-size line.
+// Show the door sync code on a dedicated 2x-size line.
 void oled_display_show_sync_code(const char* code);
 void oled_display_set_mqtt_connected(bool connected);
 

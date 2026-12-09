@@ -8,7 +8,7 @@
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
-#include "flows/controller/controller.h"
+#include "controller/controller.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "secrets.h"
@@ -24,7 +24,7 @@ static void on_wifi_event(void* arg, esp_event_base_t base, int32_t event_id,
   (void)arg;
   if (base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
     xEventGroupSetBits(wifi_events, WIFI_CONNECTED);
-    controller_show_status("WiFi connected");
+    controller_show_network_status("WiFi connected");
     return;
   }
   if (base != WIFI_EVENT) {
@@ -40,7 +40,7 @@ static void on_wifi_event(void* arg, esp_event_base_t base, int32_t event_id,
       xEventGroupClearBits(wifi_events, WIFI_CONNECTED);
       const wifi_event_sta_disconnected_t* disconnected = data;
       ESP_LOGW(TAG, "WiFi disconnected (reason %d)", disconnected->reason);
-      controller_show_status("WiFi offline");
+      controller_show_network_status("WiFi offline");
       esp_wifi_connect();
       break;
     }
@@ -52,7 +52,7 @@ void wifi_clock_start(void) {
   ESP_ERROR_CHECK(esp_netif_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
   esp_netif_create_default_wifi_sta();
-  controller_show_status("Connecting WiFi...");
+  controller_show_network_status("Connecting WiFi");
 
   wifi_events = xEventGroupCreate();
   ESP_ERROR_CHECK(wifi_events ? ESP_OK : ESP_ERR_NO_MEM);
@@ -82,7 +82,7 @@ void wifi_clock_wait_for_sync(void) {
         wifi_events, WIFI_CONNECTED, pdFALSE, pdTRUE,
         pdMS_TO_TICKS(NETWORK_WAIT_MS));
     if (!(connected & WIFI_CONNECTED)) {
-      controller_show_status("WiFi offline");
+      controller_show_network_status("WiFi offline");
       continue;
     }
     if (esp_netif_sntp_sync_wait(pdMS_TO_TICKS(NETWORK_WAIT_MS)) == ESP_OK) {
@@ -90,7 +90,7 @@ void wifi_clock_wait_for_sync(void) {
     }
     if (xEventGroupGetBits(wifi_events) & WIFI_CONNECTED) {
       ESP_LOGW(TAG, "Waiting for time sync");
-      controller_show_status("Time sync offline");
+      controller_show_network_status("Time sync offline");
     }
   }
 }
