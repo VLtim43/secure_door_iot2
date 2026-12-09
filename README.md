@@ -76,10 +76,15 @@ The IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route`
 
 | Table | Key | Contents |
 | --- | --- | --- |
-| `secure-door-01-allowed-cards` | `RFID_UID` | Allowed card UIDs |
+| `secure-door-01-allowed-cards` | `RFID_UID` | Card UIDs with `status`: `active` or `revoked`; only `active` grants access |
 | `secure-door-01-door-sync` | `door` | `code`, `status` (`pending`, `cancelled`, `accepted`), `issued_at`, `expires_at` (TTL) |
 | `secure-door-01-owners` | `door` | First accepted owner public key; no TTL |
 | `secure-door-01-pairings` | `device_id` | Legacy unused table; retained to avoid destroying existing data |
+
+Current test cards:
+
+- `21 B2 D6 06` — active
+- `89 9A 8B 06` — revoked
 
 Names use the configured `<thing_name>` prefix. After deploying, add the initial card:
 

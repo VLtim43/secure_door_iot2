@@ -2,11 +2,13 @@ idf_component_register(
   SRCS
     "main.c"
     "controller/controller.c"
+    "controller/rfid_access/rfid_access.c"
     "components/debug_button/debug_button.c"
     "components/ir/ir_remote.c"
     "components/mqtt/mqtt_connect.c"
     "components/oled/OLED_display.c"
     "components/rgb_led/rgb_led.c"
+    "components/rfid/rfid.c"
     "components/servo/servo.c"
     "components/wifi/wifi_clock.c"
   INCLUDE_DIRS "."

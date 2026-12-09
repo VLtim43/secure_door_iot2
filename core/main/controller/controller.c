@@ -10,6 +10,8 @@
 #include "components/mqtt/mqtt_connect.h"
 #include "components/oled/OLED_display.h"
 #include "components/rgb_led/rgb_led.h"
+#include "components/servo/servo.h"
+#include "controller/rfid_access/rfid_access.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -27,6 +29,7 @@ enum {
   MICROS_PER_SECOND = 1000000,
   POLL_MS = 50,
   BLINK_US = 250000,
+  CARD_FEEDBACK_US = 5000000,
   MAX_SYNC_STATUS_LENGTH = 256,
 };
 
@@ -39,6 +42,9 @@ typedef enum {
 typedef enum {
   EVENT_SYNC_TOGGLE,
   EVENT_CLEAR_SYNC,
+  EVENT_CARD_PRESENTED,
+  EVENT_CARD_REMOVED,
+  EVENT_CARD_DECISION,
   EVENT_SHOW_QR,
   EVENT_SHOW_TEXT,
   EVENT_SYNC_STATUS,
@@ -52,7 +58,8 @@ typedef struct {
     struct {
       char payload[MAX_SYNC_STATUS_LENGTH];
       size_t length;
-    } sync_status;
+    } mqtt_message;
+    char uid[64];
     char status[32];
     bool connected;
   } data;
@@ -72,6 +79,7 @@ static sync_window_t sync_window;
 static bool show_qr;
 static bool cyan_on;
 static int64_t next_blink_us;
+static int64_t card_feedback_deadline_us;
 
 // Queue input without blocking its button, MQTT, or Wi-Fi producer.
 static void queue_controller_event(const controller_event_t* event) {
@@ -88,6 +96,24 @@ void controller_request_sync_toggle(void) {
 
 void controller_clear_sync_status(void) {
   controller_event_t event = {.type = EVENT_CLEAR_SYNC};
+  queue_controller_event(&event);
+}
+
+void controller_card_presented(const char* uid) {
+  if (!uid) {
+    return;
+  }
+  controller_event_t event = {.type = EVENT_CARD_PRESENTED};
+  if (strlcpy(event.data.uid, uid, sizeof(event.data.uid)) >=
+      sizeof(event.data.uid)) {
+    ESP_LOGW(TAG, "RFID UID too long");
+    return;
+  }
+  queue_controller_event(&event);
+}
+
+void controller_card_removed(void) {
+  controller_event_t event = {.type = EVENT_CARD_REMOVED};
   queue_controller_event(&event);
 }
 
@@ -130,8 +156,19 @@ static void on_mqtt_sync_status(const char* payload, size_t length) {
     return;
   }
   controller_event_t event = {.type = EVENT_SYNC_STATUS};
-  memcpy(event.data.sync_status.payload, payload, length);
-  event.data.sync_status.length = length;
+  memcpy(event.data.mqtt_message.payload, payload, length);
+  event.data.mqtt_message.length = length;
+  queue_controller_event(&event);
+}
+
+static void on_mqtt_card_decision(const char* payload, size_t length) {
+  if (!payload || length == 0 || length > MAX_SYNC_STATUS_LENGTH) {
+    ESP_LOGW(TAG, "Invalid card decision length");
+    return;
+  }
+  controller_event_t event = {.type = EVENT_CARD_DECISION};
+  memcpy(event.data.mqtt_message.payload, payload, length);
+  event.data.mqtt_message.length = length;
   queue_controller_event(&event);
 }
 
@@ -215,6 +252,13 @@ static void clear_sync_window(void) {
   rgb_led_set_color(RGB_LED_COLOR_OFF);
 }
 
+// Restore normal screen and LED after temporary card feedback.
+static void show_default_screen(void) {
+  card_feedback_deadline_us = 0;
+  rgb_led_set_color(RGB_LED_COLOR_OFF);
+  oled_display_show_text(door_state == DOOR_SYNCED ? "Ready" : "Not synced");
+}
+
 // Create a code, queue it to MQTT, then display it for two minutes.
 static void start_sync_window(void) {
   if (!mqtt_is_connected()) {
@@ -274,6 +318,52 @@ static void complete_sync(void) {
   oled_display_show_text("Device synced");
 }
 
+// Show RFID result and open only after backend grants access.
+static void show_card_access_result(rfid_access_result_t result) {
+  switch (result) {
+    case RFID_ACCESS_CHECKING:
+      card_feedback_deadline_us = 0;
+      oled_display_show_text("Checking card");
+      rgb_led_set_color(RGB_LED_COLOR_BLUE);
+      break;
+    case RFID_ACCESS_GRANTED:
+      card_feedback_deadline_us =
+          esp_timer_get_time() + CARD_FEEDBACK_US;
+      oled_display_show_text("Access granted");
+      rgb_led_set_color(RGB_LED_COLOR_GREEN);
+      servo_request_open();
+      break;
+    case RFID_ACCESS_DENIED:
+      card_feedback_deadline_us =
+          esp_timer_get_time() + CARD_FEEDBACK_US;
+      oled_display_show_text("Access denied");
+      rgb_led_set_color(RGB_LED_COLOR_RED);
+      break;
+    case RFID_ACCESS_OFFLINE:
+      card_feedback_deadline_us =
+          esp_timer_get_time() + CARD_FEEDBACK_US;
+      oled_display_show_text("Network offline");
+      rgb_led_set_color(RGB_LED_COLOR_RED);
+      break;
+    case RFID_ACCESS_TIMEOUT:
+      card_feedback_deadline_us =
+          esp_timer_get_time() + CARD_FEEDBACK_US;
+      oled_display_show_text("Card timeout");
+      rgb_led_set_color(RGB_LED_COLOR_RED);
+      break;
+    case RFID_ACCESS_NONE:
+      break;
+  }
+}
+
+// Expire temporary card result feedback after five seconds.
+static void check_card_feedback_timeout(void) {
+  if (card_feedback_deadline_us &&
+      esp_timer_get_time() >= card_feedback_deadline_us) {
+    show_default_screen();
+  }
+}
+
 // Clear local sync state after the user manually removes backend ownership.
 static void forget_sync_status(void) {
   if (door_state == DOOR_SYNCING) {
@@ -324,6 +414,17 @@ static void handle_controller_event(const controller_event_t* event) {
         ESP_LOGI(TAG, "Sync button ignored: already synced");
       }
       break;
+    case EVENT_CARD_PRESENTED:
+      if (door_state == DOOR_SYNCED) {
+        show_card_access_result(
+            rfid_access_request(event->data.uid));
+      }
+      break;
+    case EVENT_CARD_REMOVED:
+      if (!rfid_access_is_pending() && !card_feedback_deadline_us) {
+        show_default_screen();
+      }
+      break;
     case EVENT_CLEAR_SYNC:
       forget_sync_status();
       break;
@@ -335,17 +436,22 @@ static void handle_controller_event(const controller_event_t* event) {
       }
       break;
     case EVENT_SYNC_STATUS:
-      handle_mqtt_sync_status(event->data.sync_status.payload,
-                              event->data.sync_status.length);
+      handle_mqtt_sync_status(event->data.mqtt_message.payload,
+                              event->data.mqtt_message.length);
+      break;
+    case EVENT_CARD_DECISION:
+      show_card_access_result(rfid_access_handle_decision(
+          event->data.mqtt_message.payload, event->data.mqtt_message.length));
       break;
     case EVENT_MQTT_CONNECTION:
       oled_display_set_mqtt_connected(event->data.connected);
-      if (event->data.connected && door_state != DOOR_SYNCING) {
+      if (event->data.connected && door_state != DOOR_SYNCING &&
+          !card_feedback_deadline_us) {
         oled_display_show_text("AWS connected");
       }
       break;
     case EVENT_NETWORK_STATUS:
-      if (door_state != DOOR_SYNCING) {
+      if (door_state != DOOR_SYNCING && !card_feedback_deadline_us) {
         oled_display_show_text(event->data.status);
       }
       break;
@@ -381,6 +487,8 @@ static void controller_task(void* arg) {
     }
     check_sync_timeout();
     blink_sync_led();
+    show_card_access_result(rfid_access_check_timeout());
+    check_card_feedback_timeout();
   }
 }
 
@@ -391,7 +499,8 @@ void controller_start(void) {
 
   events = xQueueCreate(12, sizeof(controller_event_t));
   ESP_ERROR_CHECK(events ? ESP_OK : ESP_ERR_NO_MEM);
-  ESP_ERROR_CHECK(mqtt_register_topic_handler("sync-status", on_mqtt_sync_status)
+  ESP_ERROR_CHECK(mqtt_register_topic_handler("sync-status", on_mqtt_sync_status) &&
+                      mqtt_register_topic_handler("decision", on_mqtt_card_decision)
                       ? ESP_OK
                       : ESP_FAIL);
   ESP_ERROR_CHECK(xTaskCreate(controller_task, "controller", 4096, NULL, 5,

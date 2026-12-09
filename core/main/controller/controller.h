@@ -8,6 +8,10 @@ void controller_start(void);
 void controller_request_sync_toggle(void);
 // Queue a three-click request to clear local sync state.
 void controller_clear_sync_status(void);
+// Queue a card-presented event from the RFID reader.
+void controller_card_presented(const char* uid);
+// Queue a card-removed event from the RFID reader.
+void controller_card_removed(void);
 // Switch an active sync code to QR.
 void controller_show_sync_qr(void);
 // Switch an active sync code to text.

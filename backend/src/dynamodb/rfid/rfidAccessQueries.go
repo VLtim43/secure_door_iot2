@@ -19,7 +19,7 @@ func NewQueries(awsClient *awsdynamodb.Client, cardsTable string) *Queries {
 	return &Queries{awsClient: awsClient, cardsTable: cardsTable}
 }
 
-// CardAllowed looks up an RFID UID in the allowlist with a strongly consistent read.
+// CardAllowed grants access only when UID exists with status "active".
 func (queries *Queries) CardAllowed(ctx context.Context, uid string) (bool, error) {
 	result, err := queries.awsClient.GetItem(ctx, &awsdynamodb.GetItemInput{
 		TableName: aws.String(queries.cardsTable),
@@ -31,5 +31,6 @@ func (queries *Queries) CardAllowed(ctx context.Context, uid string) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	return len(result.Item) > 0, nil
+	status, ok := result.Item["status"].(*types.AttributeValueMemberS)
+	return ok && status.Value == "active", nil
 }

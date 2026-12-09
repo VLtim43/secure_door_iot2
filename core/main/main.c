@@ -3,6 +3,7 @@
 #include "components/mqtt/mqtt_connect.h"
 #include "components/oled/OLED_display.h"
 #include "components/rgb_led/rgb_led.h"
+#include "components/rfid/rfid.h"
 #include "components/servo/servo.h"
 #include "esp_err.h"
 #include "controller/controller.h"
@@ -29,5 +30,6 @@ void app_main(void) {
   controller_start();
   debug_button_start();
   ir_remote_start();
+  rfid_start();
   mqtt_start();
 }
