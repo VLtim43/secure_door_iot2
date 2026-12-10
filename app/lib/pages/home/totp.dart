@@ -1,282 +1,155 @@
-import 'dart:convert';
-import 'dart:math';
+import 'dart:async';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
 
-class TOTPpage extends StatefulWidget {
-  const TOTPpage({super.key});
+import '../../door_api.dart';
+import 'totp_enrollment.dart';
+
+class TotpPage extends StatefulWidget {
+  const TotpPage({super.key, required this.doorId});
+
+  final String doorId;
 
   @override
-  State<TOTPpage> createState() => _TOTPpageState();
+  State<TotpPage> createState() => _TotpPageState();
 }
 
-class _TOTPpageState extends State<TOTPpage> {
-  static const pairingUrl = String.fromEnvironment(
-    'PAIRING_URL',
-    defaultValue:
-        'https://6y2oye3p5irygakvjj6qgekb7a0zhcqq.lambda-url.us-east-1.on.aws/',
-  );
-  static const storage = FlutterSecureStorage();
+class _TotpPageState extends State<TotpPage> {
+  static const _periodMs = 30000;
+  static const _alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
-  final codeController = TextEditingController();
-  String? deviceId;
-  bool isReady = false;
-  bool isSending = false;
-  bool isEnteringCode = false;
-  bool isSynced = false;
-  String? status;
+  Hmac? _hmac;
+  Timer? _timer;
+  bool _loading = true;
+  bool _requesting = false;
+  String? _error;
+
+  String get _secretKey => 'totp_secret_${widget.doorId}';
 
   @override
   void initState() {
     super.initState();
-    loadPairing();
+    _loadSecret();
   }
 
   @override
   void dispose() {
-    codeController.dispose();
+    _timer?.cancel();
     super.dispose();
   }
 
-  // Log request progress in debug builds without exposing IDs or shared keys.
-  Future<http.Response> postPairing(
-    String path,
-    Map<String, String> payload,
-  ) async {
-    final uri = Uri.parse(pairingUrl).resolve(path);
-    if (kDebugMode) debugPrint('[pairing] POST ${uri.path}: sending');
+  Future<void> _loadSecret() async {
     try {
-      final response = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(payload),
-          )
-          .timeout(const Duration(seconds: 15));
-      if (kDebugMode) {
-        debugPrint('[pairing] POST ${uri.path}: HTTP ${response.statusCode}');
-      }
-      return response;
-    } catch (error) {
-      if (kDebugMode) {
-        debugPrint('[pairing] POST ${uri.path}: ${error.runtimeType}');
-      }
-      rethrow;
-    }
-  }
-
-  // Keep the phone ID and confirmed shared key across app restarts.
-  Future<void> loadPairing() async {
-    try {
-      var id = await storage.read(key: 'pairing_device_id');
-      if (id == null) {
-        final random = Random.secure();
-        id = List.generate(
-          16,
-          (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-        ).join();
-        await storage.write(key: 'pairing_device_id', value: id);
-      }
-      final key = await storage.read(key: 'pairing_shared_key');
+      final secret = await DoorApi.storage.read(key: _secretKey);
       if (!mounted) return;
-      setState(() {
-        deviceId = id;
-        isReady = true;
-        isSynced = key != null;
-      });
+      if (secret != null && totpSecretPattern.hasMatch(secret)) {
+        _startTimer(secret);
+      }
     } catch (_) {
-      if (!mounted) return;
-      setState(() => status = 'Secure storage unavailable.');
-    }
-  }
-
-  // Ask the backend to show a new key on the door.
-  Future<void> sync() async {
-    if (deviceId == null || isSending) return;
-    setState(() {
-      isSending = true;
-      status = null;
-    });
-
-    try {
-      final response = await postPairing('/', {'device_id': deviceId!});
-      if (!mounted) return;
-      setState(() {
-        isEnteringCode = response.statusCode == 202;
-        status = switch (response.statusCode) {
-          202 => 'Enter the code shown on the door.',
-          409 => 'Pairing already active or complete.',
-          _ => 'Request failed (${response.statusCode}).',
-        };
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => status = 'Could not send request. Try again.');
+      if (mounted) setState(() => _error = 'Could not load the saved secret.');
     } finally {
-      if (mounted) setState(() => isSending = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
-  // Confirm the manually entered code, then save the shared key on this phone.
-  Future<void> confirm() async {
-    if (deviceId == null || isSending) return;
-    final code = codeController.text.trim().toUpperCase();
-    if (!RegExp(r'^[A-Z2-7]{10}$').hasMatch(code)) {
-      setState(() => status = 'Enter the 10-character code from the door.');
-      return;
-    }
-
+  // Ask the door to show the QR, collect it, and save it for offline codes.
+  Future<void> _requestTotp() async {
+    if (_requesting) return;
     setState(() {
-      isSending = true;
-      status = null;
+      _requesting = true;
+      _error = null;
     });
     try {
-      final response = await postPairing('/confirm', {
-        'device_id': deviceId!,
-        'code': code,
-      });
+      await DoorApi.requestTotp(widget.doorId);
       if (!mounted) return;
-      if (response.statusCode == 200) {
-        await storage.write(key: 'pairing_shared_key', value: code);
-        if (!mounted) return;
-        codeController.clear();
-        setState(() {
-          isSynced = true;
-          isEnteringCode = false;
-          status = 'Synced.';
-        });
-        return;
-      }
-      setState(() {
-        status = response.statusCode == 400
-            ? 'Invalid or expired code.'
-            : 'Confirmation failed (${response.statusCode}).';
-      });
+      final secret = await Navigator.push<String>(
+        context,
+        MaterialPageRoute(builder: (_) => const TotpEnrollmentPage()),
+      );
+      if (secret == null || !mounted) return;
+      await DoorApi.storage.write(key: _secretKey, value: secret);
+      if (mounted) _startTimer(secret);
+    } on StateError catch (error) {
+      if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      if (!mounted) return;
-      setState(() => status = 'Could not confirm or save the code.');
+      if (mounted) setState(() => _error = 'Could not complete TOTP setup.');
     } finally {
-      if (mounted) setState(() => isSending = false);
+      if (mounted) setState(() => _requesting = false);
     }
   }
 
-  // Void the pending key on the backend and return to the Sync button.
-  Future<void> cancel() async {
-    if (deviceId == null || isSending) return;
-    setState(() {
-      isSending = true;
-      status = null;
-    });
-    try {
-      final response = await postPairing('/cancel', {'device_id': deviceId!});
-      if (!mounted) return;
-      if (response.statusCode == 200 || response.statusCode == 409) {
-        codeController.clear();
-        setState(() {
-          isEnteringCode = false;
-          status = response.statusCode == 200
-              ? 'Pairing cancelled.'
-              : 'No pending pairing to cancel.';
-        });
-        return;
-      }
-      setState(() => status = 'Cancel failed (${response.statusCode}).');
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => status = 'Could not cancel pairing. Try again.');
-    } finally {
-      if (mounted) setState(() => isSending = false);
+  // Decode eight Base32 characters into the same five key bytes as Go.
+  void _startTimer(String secret) {
+    var encoded = 0;
+    for (final character in secret.split('')) {
+      encoded = (encoded << 5) | _alphabet.indexOf(character);
     }
+    final bytes = ByteData(8)..setUint64(0, encoded);
+    setState(() => _hmac = Hmac(sha1, bytes.buffer.asUint8List(3)));
+    _timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      setState(() {});
+    });
   }
 
-  // Remove the confirmed pairing from backend and secure storage.
-  Future<void> resetSync() async {
-    if (deviceId == null || isSending) return;
-    setState(() {
-      isSending = true;
-      status = null;
-    });
-    try {
-      final key = await storage.read(key: 'pairing_shared_key');
-      if (key == null) {
-        if (mounted) setState(() => status = 'Saved key not found.');
-        return;
-      }
-      final response = await postPairing('/unpair', {
-        'device_id': deviceId!,
-        'code': key,
-      });
-      if (!mounted) return;
-      if (response.statusCode != 200) {
-        setState(() => status = 'Reset failed (${response.statusCode}).');
-        return;
-      }
-      await storage.delete(key: 'pairing_shared_key');
-      if (!mounted) return;
-      setState(() {
-        isSynced = false;
-        status = 'Sync reset. Press Sync for a new code.';
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => status = 'Could not reset sync. Try again.');
-    } finally {
-      if (mounted) setState(() => isSending = false);
-    }
+  // Match the backend's 30-second HMAC-SHA1 step and six-digit truncation.
+  String _code(Hmac hmac, int step) {
+    final counter = ByteData(8)..setUint64(0, step);
+    final digest = hmac.convert(counter.buffer.asUint8List()).bytes;
+    final offset = digest.last & 15;
+    final value =
+        ByteData.sublistView(Uint8List.fromList(digest)).getUint32(offset) &
+        0x7fffffff;
+    return (value % 1000000).toString().padLeft(6, '0');
   }
 
   @override
   Widget build(BuildContext context) {
+    final hmac = _hmac;
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (hmac == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FilledButton(
+              onPressed: _requesting ? null : _requestTotp,
+              child: Text(_requesting ? 'Requesting…' : 'Request TOTP'),
+            ),
+            if (_error != null) Text(_error!, textAlign: TextAlign.center),
+          ],
+        ),
+      );
+    }
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final remaining = _periodMs - now % _periodMs;
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!isReady && status == null) const CircularProgressIndicator(),
-          if (isReady && isSynced) const Text('Synced'),
-          if (isReady && isSynced)
-            TextButton(
-              onPressed: isSending ? null : resetSync,
-              child: Text(isSending ? 'Resetting…' : 'Reset sync'),
-            ),
-          if (isReady && !isSynced && !isEnteringCode)
-            ElevatedButton(
-              onPressed: isSending ? null : sync,
-              child: Text(isSending ? 'Sending…' : 'Sync'),
-            ),
-          if (isEnteringCode && !isSynced) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: TextField(
-                controller: codeController,
-                textCapitalization: TextCapitalization.characters,
-                maxLength: 10,
-                decoration: const InputDecoration(labelText: 'Code on door'),
-                onSubmitted: (_) => confirm(),
+      child: SizedBox.square(
+        dimension: 200,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned.fill(
+              child: CircularProgressIndicator(
+                value: remaining / _periodMs,
+                strokeWidth: 6,
+                semanticsLabel: 'Time remaining',
               ),
             ),
-            Row(
+            Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ElevatedButton(
-                  onPressed: isSending ? null : confirm,
-                  child: Text(isSending ? 'Checking…' : 'Confirm'),
+                Text(
+                  _code(hmac, now ~/ _periodMs),
+                  style: Theme.of(context).textTheme.displaySmall,
                 ),
-                const SizedBox(width: 12),
-                TextButton(
-                  onPressed: isSending ? null : cancel,
-                  child: const Text('Cancel'),
-                ),
+                Text('${(remaining / 1000).ceil()} s'),
               ],
             ),
           ],
-          if (status != null) ...[
-            const SizedBox(height: 12),
-            Text(status!, textAlign: TextAlign.center),
-          ],
-        ],
+        ),
       ),
     );
   }

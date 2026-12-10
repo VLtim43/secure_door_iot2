@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'door_api.dart';
 import 'pages/activity/activity.dart';
 import 'pages/home/totp.dart';
 import 'pages/pair_device/pair_device.dart';
@@ -14,11 +14,9 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  static const storage = FlutterSecureStorage();
-  static const doorIdKey = 'paired_door_id';
-
   int selectedIndex = 0;
-  bool? hasPairedDoor;
+  bool loading = true;
+  String? pairedDoorId;
   String? loadError;
 
   @override
@@ -27,36 +25,42 @@ class _AppShellState extends State<AppShell> {
     loadPairedDoor();
   }
 
-  // Keep device pairing separate from the later TOTP shared key.
+  // Restore the local pairing before showing the TOTP tab.
   Future<void> loadPairedDoor() async {
     try {
-      final doorId = await storage.read(key: doorIdKey);
+      final doorId = await DoorApi.pairedDoor();
       if (!mounted) return;
       setState(() {
-        hasPairedDoor = doorId != null && doorId.isNotEmpty;
-        selectedIndex = 0;
+        pairedDoorId = doorId;
+        loading = false;
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => loadError = 'Could not load paired door.');
+      setState(() {
+        loadError = 'Could not load paired door.';
+        loading = false;
+      });
     }
   }
 
-  // Door sync will call this only after the backend confirms the door.
-  Future<void> markDoorPaired(String doorId) async {
-    await storage.write(key: doorIdKey, value: doorId);
-    if (!mounted) return;
+  // Switch navigation after the backend confirms pairing and the app saves it.
+  void markDoorPaired(String doorId) {
     setState(() {
-      hasPairedDoor = true;
+      pairedDoorId = doorId;
       selectedIndex = 0;
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final paired = hasPairedDoor ?? false;
+    final doorId = pairedDoorId;
+    final paired = doorId != null && doorId.isNotEmpty;
     final pages = paired
-        ? const <Widget>[TOTPpage(), ActivityPage(), SettingsPage()]
+        ? <Widget>[
+            TotpPage(doorId: doorId),
+            const ActivityPage(),
+            const SettingsPage(),
+          ]
         : <Widget>[
             PairDevicePage(onPaired: markDoorPaired),
             const SettingsPage(),
@@ -69,10 +73,10 @@ class _AppShellState extends State<AppShell> {
       ),
       body: loadError != null
           ? Center(child: Text(loadError!))
-          : hasPairedDoor == null
+          : loading
           ? const Center(child: CircularProgressIndicator())
           : IndexedStack(index: selectedIndex, children: pages),
-      bottomNavigationBar: hasPairedDoor == null || loadError != null
+      bottomNavigationBar: loading || loadError != null
           ? null
           : NavigationBar(
               selectedIndex: selectedIndex,
@@ -98,7 +102,7 @@ class _AppShellState extends State<AppShell> {
                     ]
                   : const [
                       NavigationDestination(
-                        icon: Icon(Icons.bluetooth),
+                        icon: Icon(Icons.link),
                         label: 'Pair Device',
                       ),
                       NavigationDestination(

@@ -1,6 +1,11 @@
 # app
 
-Flutter UI shell. The TOTP tab is empty while pairing is redesigned. Run `flutter run -d linux` from this directory.
+Pair the door by entering the setup code shown on its OLED. Then open **TOTP** and
+tap **Request TOTP**. Scan the door's QR on Android, or enter the secret manually
+after pressing IR Left. Linux uses manual entry.
+
+Run `flutter run` from this directory. Pass `--dart-define=PAIRING_URL=<function-url>`
+to use a different backend.
 
 ## Getting Started
 

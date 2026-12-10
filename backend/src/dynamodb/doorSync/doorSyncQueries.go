@@ -116,3 +116,51 @@ func (queries *Queries) AcceptSyncFromHTTP(ctx context.Context, door, code, publ
 	}
 	return err
 }
+
+// Read the paired owner's public key and optional TOTP secret.
+func (queries *Queries) ReadOwnerCredentials(ctx context.Context, door string) (string, string, error) {
+	result, err := queries.awsClient.GetItem(ctx, &awsdynamodb.GetItemInput{
+		TableName:      aws.String(queries.ownersTable),
+		Key:            map[string]types.AttributeValue{"door": &types.AttributeValueMemberS{Value: door}},
+		ConsistentRead: aws.Bool(true),
+	})
+	if err != nil {
+		return "", "", err
+	}
+	publicKey, _ := result.Item["public_key"].(*types.AttributeValueMemberS)
+	if publicKey == nil {
+		return "", "", nil
+	}
+	secret, _ := result.Item["totp_secret"].(*types.AttributeValueMemberS)
+	if secret == nil {
+		return publicKey.Value, "", nil
+	}
+	return publicKey.Value, secret.Value, nil
+}
+
+// Keep one secret per owner so retries and concurrent setup requests display the same value.
+func (queries *Queries) SaveTOTPSecret(ctx context.Context, door, publicKey, candidate string) (string, error) {
+	result, err := queries.awsClient.UpdateItem(ctx, &awsdynamodb.UpdateItemInput{
+		TableName:           aws.String(queries.ownersTable),
+		Key:                 map[string]types.AttributeValue{"door": &types.AttributeValueMemberS{Value: door}},
+		ConditionExpression: aws.String("public_key = :owner"),
+		UpdateExpression:    aws.String("SET totp_secret = if_not_exists(totp_secret, :secret)"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":owner":  &types.AttributeValueMemberS{Value: publicKey},
+			":secret": &types.AttributeValueMemberS{Value: candidate},
+		},
+		ReturnValues: types.ReturnValueAllNew,
+	})
+	var ownerChanged *types.ConditionalCheckFailedException
+	if errors.As(err, &ownerChanged) {
+		return "", ErrSyncUnavailable
+	}
+	if err != nil {
+		return "", err
+	}
+	secret, ok := result.Attributes["totp_secret"].(*types.AttributeValueMemberS)
+	if !ok {
+		return "", errors.New("invalid stored TOTP secret")
+	}
+	return secret.Value, nil
+}

@@ -97,7 +97,7 @@ static bool ir_remote_rx_done_callback(rmt_channel_handle_t channel,
   return high_task_wakeup == pdTRUE;
 }
 
-// Decode the NEC leader and its 32 least-significant-bit-first data bits.
+// Decode the NEC frame in the legacy MSB-first format used by ir_codes.h.
 static bool ir_remote_parse_nec(const rmt_symbol_word_t* symbols,
                                 size_t num_symbols, uint32_t* raw_code) {
   if (num_symbols < IR_NEC_FRAME_SYMBOLS) {
@@ -111,7 +111,7 @@ static bool ir_remote_parse_nec(const rmt_symbol_word_t* symbols,
     return false;
   }
 
-  // NEC bits arrive least-significant bit first.
+  // Shift the first received bit into the most-significant position.
   uint32_t code = 0;
   for (size_t i = 0; i < IR_NEC_DATA_BITS; i++) {
     const rmt_symbol_word_t* symbol = &symbols[i + 1];
@@ -120,6 +120,7 @@ static bool ir_remote_parse_nec(const rmt_symbol_word_t* symbols,
       return false;
     }
 
+    code <<= 1;
     if (approx_equal(symbol->duration1, IR_NEC_ZERO_SPACE_US,
                      IR_NEC_SPACE_TOLERANCE_US)) {
       continue;
@@ -127,16 +128,14 @@ static bool ir_remote_parse_nec(const rmt_symbol_word_t* symbols,
 
     if (approx_equal(symbol->duration1, IR_NEC_ONE_SPACE_US,
                      IR_NEC_SPACE_TOLERANCE_US)) {
-      code |= 1UL << i;
+      code |= 1U;
       continue;
     }
 
     return false;
   }
 
-  // RMT assembles bytes in transmission order (LSB-first per NEC byte).
-  // Reverse byte order to match IRremoteESP8266's displayed 0x00FFxxxx codes.
-  *raw_code = __builtin_bswap32(code);
+  *raw_code = code;
   return true;
 }
 
@@ -200,9 +199,9 @@ static void ir_remote_task(void* arg) {
     ESP_LOGI(TAG, "key=%s raw=0x%08lX", ir_remote_key_name(raw_code),
              (unsigned long)raw_code);
     if (raw_code == IR_CODE_LEFT) {
-      controller_show_sync_qr();
+      controller_show_totp_text();
     } else if (raw_code == IR_CODE_RIGHT) {
-      controller_show_sync_text();
+      controller_show_totp_qr();
     }
   }
 }

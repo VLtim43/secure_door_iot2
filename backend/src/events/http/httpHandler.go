@@ -18,27 +18,33 @@ import (
 	"secure_door_iot2/backend/src/events/helpers"
 )
 
-// SyncAcceptor is the database operation needed to accept a door sync.
-type SyncAcceptor interface {
+// DoorSyncStore provides door sync and owner credential storage.
+type DoorSyncStore interface {
 	// AcceptSyncFromHTTP verifies the pending window and saves the owner key in one transaction.
 	AcceptSyncFromHTTP(ctx context.Context, door, code, publicKey string) error
+	ReadOwnerCredentials(ctx context.Context, door string) (publicKey, secret string, err error)
+	SaveTOTPSecret(ctx context.Context, door, publicKey, candidate string) (string, error)
 }
 
-// HandleRequest checks the method and sends POST /sync/accept to handleSync.
-func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries SyncAcceptor, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
+// HandleRequest routes door sync and TOTP requests.
+func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries DoorSyncStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	if request.RequestContext.HTTP.Method != "POST" {
 		return response(405, `{"error":"method not allowed"}`)
 	}
 	switch request.RawPath {
 	case "/sync/accept":
 		return handleSync(ctx, request, thingName, doorSyncQueries, publish)
+	case "/totp/setup":
+		return handleTOTPSetup(ctx, request, thingName, doorSyncQueries, publish)
+	case "/totp/verify":
+		return handleTOTPVerify(ctx, request, thingName, doorSyncQueries)
 	default:
 		return response(404, `{"error":"not found"}`)
 	}
 }
 
 // handleSync validates the submitted code and key, then accepts the sync through DynamoDB.
-func handleSync(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries SyncAcceptor, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
+func handleSync(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries DoorSyncStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	if thingName == "" {
 		return response(500, `{"error":"door not configured"}`)
 	}

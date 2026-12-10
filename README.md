@@ -48,12 +48,12 @@ sequenceDiagram
     Backend-->>App: 200 Accepted with door ID
 ```
 
-**Current client:** `curl` or another HTTP client. Flutter code entry and the signed challenge are pending.
+**Clients:** Flutter's **Pair Device** screen or `curl`. Flutter saves the owner key locally and uses it to sign TOTP setup requests.
 
 ESP32 saves accepted state in NVS after the matching MQTT confirmation.
 Current firmware builds only the sync flow; RFID and servo component sources
-remain, but card scanning and debug door opening are not started. IR left/right
-switches the setup code between QR and text.
+remain, but card scanning and debug door opening are not started. The door
+sync code is shown as text.
 
 ## Debug button
 
@@ -71,6 +71,7 @@ switches the setup code between QR and text.
 | `doors/<door>/decision` | Lambda → ESP32 | Existing backend RFID decision route; not subscribed by current firmware build |
 | `doors/<door>/sync` | ESP32 → Lambda | `start` or `cancel` with `code`, `issued_at`, and `expires_at` |
 | `doors/<door>/sync-status` | Lambda → ESP32 | `accepted` with matching `code` after owner saved |
+| `doors/<door>/totp-setup` | Lambda → ESP32 | Eight-character Base32 `secret` and Unix `expires_at` for the setup display |
 
 The IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route`
 (`"card-read"` or `"sync"`) from the MQTT topic before invoking Lambda.
@@ -81,7 +82,7 @@ The IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route`
 | --- | --- | --- |
 | `secure-door-01-allowed-cards` | `RFID_UID` | Card UIDs with `status`: `active` or `revoked`; only `active` grants access |
 | `secure-door-01-door-sync` | `door` | `code`, `status` (`pending`, `cancelled`, `accepted`), `issued_at`, `expires_at` (TTL) |
-| `secure-door-01-owners` | `door` | First accepted owner public key; no TTL |
+| `secure-door-01-owners` | `door` | Owner public key and optional TOTP secret; no TTL |
 | `secure-door-01-pairings` | `device_id` | Legacy unused table; retained to avoid destroying existing data |
 
 Current test cards:
@@ -104,6 +105,12 @@ Function URL: `terraform -chdir=terraform output -raw pairing_url`
 | Route | JSON body | Responses |
 | --- | --- | --- |
 | `POST /sync/accept` | `code`: one-character OLED code; `public_key`: P-256 SPKI DER in standard padded Base64, no PEM headers | `200`: `{"status":"accepted","door_id":"secure-door-01"}`; `400`: malformed input; `409`: wrong code, unavailable window, or existing owner; `502`: owner saved but MQTT notification failed |
+
+## TOTP setup
+
+1. `POST /totp/setup` with `issued_at` (Unix seconds) and `signature` (Base64 ASN.1 ECDSA signature). Sign the SHA-256 digest of `totp/setup\n<door ID>\n<issued_at>` with the paired private key, using LF separators and no trailing newline.
+2. On `202`, the backend has queued the secret for the ESP32. Scan the QR or press IR Left to show the eight characters for manual entry. IR Right returns to QR.
+3. Base32-decode the secret and generate six digits with HMAC-SHA1 and a 30-second step. `POST /totp/verify` with `{"code":"123456"}` returns `{"valid":true}` or `{"valid":false}` without opening the door.
 
 ## TODO
 

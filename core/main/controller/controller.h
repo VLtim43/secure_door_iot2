@@ -14,10 +14,10 @@ void controller_clear_sync_status(void);
 void controller_card_presented(const char* uid);
 // Queue a card-removed event from the RFID reader.
 void controller_card_removed(void);
-// Switch an active sync code to QR.
-void controller_show_sync_qr(void);
-// Switch an active sync code to text.
-void controller_show_sync_text(void);
+// Switch the active TOTP setup screen to QR.
+void controller_show_totp_qr(void);
+// Switch the active TOTP setup screen to text.
+void controller_show_totp_text(void);
 // Queue MQTT connection state for the OLED icon.
 void controller_update_mqtt_connection(bool connected);
 void controller_update_wifi_connection(bool connected);
