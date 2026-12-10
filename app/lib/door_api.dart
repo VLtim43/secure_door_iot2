@@ -76,24 +76,64 @@ class DoorApi {
 
   // Sign the setup request with the same key registered during pairing.
   static Future<void> requestTotp(String doorId) async {
+    final issuedAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    await _post('/totp/setup', {
+      'issued_at': issuedAt,
+      'signature': await _sign('totp/setup\n$doorId\n$issuedAt'),
+    }, expectedStatus: 202);
+  }
+
+  // Load or save the ordered access methods using the paired owner's key.
+  static Future<List<String>> accessMethods(
+    String doorId, {
+    List<String>? methods,
+  }) async {
+    final path = methods == null
+        ? '/access/settings/read'
+        : '/access/settings/save';
+    final issuedAt = DateTime.now().millisecondsSinceEpoch;
+    final message = '$path\n$doorId\n$issuedAt';
+    final signature = await _sign(
+      methods == null ? message : '$message\n${methods.join(',')}',
+    );
+    final result = await _post(path, {
+      'issued_at': issuedAt,
+      'signature': signature,
+      'methods': ?methods,
+    }, expectedStatus: 200);
+    final saved = result['methods'];
+    if (saved is! List || saved.isEmpty || saved.first != 'rfid') {
+      throw const FormatException('Unexpected access settings.');
+    }
+    return List<String>.from(saved);
+  }
+
+  // Sign the exact request message with the paired private key.
+  static Future<String> _sign(String message) async {
     final savedKey = await storage.read(key: _privateKey);
     if (savedKey == null) {
       throw StateError('Pair this app with the door first.');
     }
     final privateKey = ECPrivateKey(BigInt.parse(savedKey, radix: 16), _curve);
-    final issuedAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final signer = Signer('SHA-256/DET-ECDSA')
       ..init(true, PrivateKeyParameter(privateKey));
     final signature = signer.generateSignature(
-      Uint8List.fromList(utf8.encode('totp/setup\n$doorId\n$issuedAt')),
+      Uint8List.fromList(utf8.encode(message)),
     ) as ECSignature;
     final der = ASN1Sequence(
       elements: [ASN1Integer(signature.r), ASN1Integer(signature.s)],
     );
-    await _post('/totp/setup', {
-      'issued_at': issuedAt,
-      'signature': base64Encode(der.encode()),
-    }, expectedStatus: 202);
+    return base64Encode(der.encode());
+  }
+
+  // Confirm enrollment with the first code generated from the setup secret.
+  static Future<void> confirmTotp(String code) async {
+    final result = await _post('/totp/confirm', {
+      'code': code,
+    }, expectedStatus: 200);
+    if (result['valid'] != true) {
+      throw StateError('Code did not match. Check the secret and try again.');
+    }
   }
 
   // Send JSON to the configured Function URL and surface backend errors.

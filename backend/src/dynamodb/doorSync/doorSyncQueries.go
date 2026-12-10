@@ -164,3 +164,23 @@ func (queries *Queries) SaveTOTPSecret(ctx context.Context, door, publicKey, can
 	}
 	return secret.Value, nil
 }
+
+// Mark the verified secret as confirmed only if it still belongs to this owner.
+func (queries *Queries) ConfirmTOTPSecret(ctx context.Context, door, publicKey, secret string) error {
+	_, err := queries.awsClient.UpdateItem(ctx, &awsdynamodb.UpdateItemInput{
+		TableName:           aws.String(queries.ownersTable),
+		Key:                 map[string]types.AttributeValue{"door": &types.AttributeValueMemberS{Value: door}},
+		ConditionExpression: aws.String("public_key = :owner AND totp_secret = :secret"),
+		UpdateExpression:    aws.String("SET totp_confirmed = :confirmed"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":owner":     &types.AttributeValueMemberS{Value: publicKey},
+			":secret":    &types.AttributeValueMemberS{Value: secret},
+			":confirmed": &types.AttributeValueMemberBOOL{Value: true},
+		},
+	})
+	var setupChanged *types.ConditionalCheckFailedException
+	if errors.As(err, &setupChanged) {
+		return ErrSyncUnavailable
+	}
+	return err
+}

@@ -45,7 +45,8 @@ func handleTOTPSetup(ctx context.Context, request events.LambdaFunctionURLReques
 	if publicKey == "" {
 		return response(409, `{"error":"door not synced"}`)
 	}
-	if !validTOTPSetupSignature(publicKey, input.Signature, door, input.IssuedAt) {
+	messageToSign := fmt.Sprintf("totp/setup\n%s\n%d", door, input.IssuedAt)
+	if !validOwnerSignature(publicKey, input.Signature, messageToSign) {
 		return response(401, `{"error":"invalid owner signature"}`)
 	}
 
@@ -78,8 +79,8 @@ func handleTOTPSetup(ctx context.Context, request events.LambdaFunctionURLReques
 	return response(202, `{"status":"queued"}`)
 }
 
-// Check an ASN.1 ECDSA signature over the door-bound setup request.
-func validTOTPSetupSignature(publicKey, signature, door string, issuedAt int64) bool {
+// Check an ASN.1 ECDSA signature against the paired owner's public key.
+func validOwnerSignature(publicKey, signature, message string) bool {
 	keyDER, err := base64.StdEncoding.DecodeString(publicKey)
 	if err != nil {
 		return false
@@ -96,12 +97,12 @@ func validTOTPSetupSignature(publicKey, signature, door string, issuedAt int64) 
 	if err != nil {
 		return false
 	}
-	digest := sha256.Sum256([]byte(fmt.Sprintf("totp/setup\n%s\n%d", door, issuedAt)))
+	digest := sha256.Sum256([]byte(message))
 	return ecdsa.VerifyASN1(ownerKey, digest[:], sig)
 }
 
-// Verify a six-digit TOTP without triggering a door action.
-func handleTOTPVerify(ctx context.Context, request events.LambdaFunctionURLRequest, door string, store DoorSyncStore) events.LambdaFunctionURLResponse {
+// Verify a six-digit TOTP; publish completion only for the enrollment route.
+func handleTOTPCode(ctx context.Context, request events.LambdaFunctionURLRequest, door string, store DoorSyncStore, publishConfirmation func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	var input struct {
 		Code string `json:"code"`
 	}
@@ -109,7 +110,7 @@ func handleTOTPVerify(ctx context.Context, request events.LambdaFunctionURLReque
 		strings.Trim(input.Code, "0123456789") != "" {
 		return response(400, `{"error":"expected six digits"}`)
 	}
-	_, secret, err := store.ReadOwnerCredentials(ctx, door)
+	publicKey, secret, err := store.ReadOwnerCredentials(ctx, door)
 	if err != nil {
 		log.Printf("read TOTP secret: %v", err)
 		return response(500, `{"error":"could not read TOTP setup"}`)
@@ -134,8 +135,27 @@ func handleTOTPVerify(ctx context.Context, request events.LambdaFunctionURLReque
 		value := binary.BigEndian.Uint32(sum[index:index+4]) & 0x7fffffff
 		expected := fmt.Sprintf("%06d", value%1000000)
 		if hmac.Equal([]byte(input.Code), []byte(expected)) {
+			if publishConfirmation != nil {
+				return confirmTOTPSetup(ctx, door, publicKey, secret, store, publishConfirmation)
+			}
 			return response(200, `{"valid":true}`)
 		}
 	}
 	return response(200, `{"valid":false}`)
+}
+
+// Record enrollment before asking the ESP32 to clear the secret.
+func confirmTOTPSetup(ctx context.Context, door, publicKey, secret string, store DoorSyncStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
+	if err := store.ConfirmTOTPSecret(ctx, door, publicKey, secret); err != nil {
+		if errors.Is(err, doorsync.ErrSyncUnavailable) {
+			return response(409, `{"error":"TOTP setup changed"}`)
+		}
+		log.Printf("confirm TOTP setup: %v", err)
+		return response(500, `{"error":"could not confirm TOTP setup"}`)
+	}
+	if err := publish(ctx, fmt.Sprintf("doors/%s/totp-setup", door), []byte(`{"status":"confirmed"}`)); err != nil {
+		log.Printf("publish TOTP confirmation: %v", err)
+		return response(502, `{"error":"could not notify door; retry TOTP setup"}`)
+	}
+	return response(200, `{"valid":true}`)
 }

@@ -75,19 +75,30 @@ void oled_display_show_text(const char* text) {
   s_qrcode_visible = false;
 }
 
-// Reserve a full double-size line for the temporary door sync code.
-void oled_display_show_sync_code(const char* code) {
+// Draw setup codes on a full-width, double-size line.
+static void show_setup_code(const char* title, const char* code,
+                            const char* hint, const char* footer) {
   if (s_display_handle == NULL || code == NULL) {
     return;
   }
 
   ESP_ERROR_CHECK(ssd1306_clear_display(s_display_handle, false));
-  ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, 1, "Door setup", false));
+  ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, 1, title, false));
   ESP_ERROR_CHECK(ssd1306_display_text_x2(s_display_handle, 3, code, false));
-  ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, 6, "2 clicks: cancel", false));
-  ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, 7, "2 min", false));
+  ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, 6, hint, false));
+  if (footer != NULL) {
+    ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, 7, footer, false));
+  }
   oled_display_update_mqtt_icon();
   s_qrcode_visible = false;
+}
+
+void oled_display_show_sync_code(const char* code) {
+  show_setup_code("Door setup", code, "2 clicks: cancel", "2 min");
+}
+
+void oled_display_show_totp_secret(const char* secret) {
+  show_setup_code("TOTP setup", secret, "Right: QR", NULL);
 }
 
 // Generate and show a QR code in place of the normal text screen.

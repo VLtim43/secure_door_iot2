@@ -110,7 +110,8 @@ Function URL: `terraform -chdir=terraform output -raw pairing_url`
 
 1. `POST /totp/setup` with `issued_at` (Unix seconds) and `signature` (Base64 ASN.1 ECDSA signature). Sign the SHA-256 digest of `totp/setup\n<door ID>\n<issued_at>` with the paired private key, using LF separators and no trailing newline.
 2. On `202`, the backend has queued the secret for the ESP32. Scan the QR or press IR Left to show the eight characters for manual entry. IR Right returns to QR.
-3. Base32-decode the secret and generate six digits with HMAC-SHA1 and a 30-second step. `POST /totp/verify` with `{"code":"123456"}` returns `{"valid":true}` or `{"valid":false}` without opening the door.
+3. Flutter Base32-decodes the secret and sends its first six-digit code to `POST /totp/confirm` with `{"code":"123456"}`. A valid code marks the owner record `totp_confirmed` and tells the ESP32 to clear the setup screen. Later codes are generated offline with HMAC-SHA1 and a 30-second step.
+4. `POST /totp/verify` checks a code without confirming enrollment or opening the door.
 
 ## TODO
 

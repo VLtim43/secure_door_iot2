@@ -59,7 +59,7 @@ class _AppShellState extends State<AppShell> {
         ? <Widget>[
             TotpPage(doorId: doorId),
             const ActivityPage(),
-            const SettingsPage(),
+            SettingsPage(key: ValueKey(doorId), doorId: doorId),
           ]
         : <Widget>[
             PairDevicePage(onPaired: markDoorPaired),

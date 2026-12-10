@@ -256,7 +256,20 @@ static bool clear_saved_sync_status(void) {
   return err == ESP_OK;
 }
 
-// Show valid TOTP setup data as QR until its deadline.
+// Restore normal screen and LED after temporary feedback.
+static void show_default_screen(void) {
+  card_feedback_deadline_us = 0;
+  rgb_led_set_color(RGB_LED_COLOR_OFF);
+  oled_display_show_text(door_state == DOOR_SYNCED ? "Ready" : "Not synced");
+}
+
+// Clear the setup secret and its display timer.
+static void clear_totp_display(void) {
+  totp_display_deadline_us = 0;
+  memset(totp_secret, 0, sizeof(totp_secret));
+}
+
+// Show the setup QR until confirmation or its deadline.
 static void handle_totp_setup(const char* payload, size_t length) {
   if (door_state != DOOR_SYNCED || rfid_access_is_pending() ||
       card_feedback_deadline_us) {
@@ -264,6 +277,16 @@ static void handle_totp_setup(const char* payload, size_t length) {
   }
   cJSON* message = cJSON_ParseWithLength(payload, length);
   if (!message) {
+    return;
+  }
+  const char* status = cJSON_GetStringValue(
+      cJSON_GetObjectItemCaseSensitive(message, "status"));
+  if (status && strcmp(status, "confirmed") == 0) {
+    cJSON_Delete(message);
+    if (totp_display_deadline_us) {
+      clear_totp_display();
+      show_default_screen();
+    }
     return;
   }
   const char* secret = cJSON_GetStringValue(
@@ -312,13 +335,6 @@ static void blink_sync_result(rgb_led_color_t color) {
   rgb_led_set_color(color);
   vTaskDelay(pdMS_TO_TICKS(SYNC_RESULT_BLINK_MS));
   rgb_led_set_color(RGB_LED_COLOR_OFF);
-}
-
-// Restore normal screen and LED after temporary card feedback.
-static void show_default_screen(void) {
-  card_feedback_deadline_us = 0;
-  rgb_led_set_color(RGB_LED_COLOR_OFF);
-  oled_display_show_text(door_state == DOOR_SYNCED ? "Ready" : "Not synced");
 }
 
 // Create a code, queue it to MQTT, then display it for two minutes.
@@ -388,8 +404,7 @@ static void complete_sync(void) {
 // Show RFID result and open only after backend grants access.
 static void show_card_access_result(rfid_access_result_t result) {
   if (result != RFID_ACCESS_NONE && totp_display_deadline_us) {
-    totp_display_deadline_us = 0;
-    memset(totp_secret, 0, sizeof(totp_secret));
+    clear_totp_display();
   }
   switch (result) {
     case RFID_ACCESS_CHECKING:
@@ -446,8 +461,7 @@ static void forget_sync_status(void) {
     return;
   }
   door_state = DOOR_UNSYNCED;
-  totp_display_deadline_us = 0;
-  memset(totp_secret, 0, sizeof(totp_secret));
+  clear_totp_display();
   oled_display_show_text("Not synced");
   blink_sync_result(RGB_LED_COLOR_MAGENTA);
   ESP_LOGI(TAG, "Local sync status cleared");
@@ -514,9 +528,7 @@ static void handle_controller_event(const controller_event_t* event) {
       break;
     case EVENT_SHOW_TEXT:
       if (totp_display_deadline_us) {
-        char text[sizeof("TOTP setup\n") + TOTP_SECRET_LENGTH];
-        snprintf(text, sizeof(text), "TOTP setup\n%s", totp_secret);
-        oled_display_show_text(text);
+        oled_display_show_totp_secret(totp_secret);
       }
       break;
     case EVENT_TOTP_SETUP:
@@ -600,8 +612,7 @@ static void controller_task(void* arg) {
     check_card_feedback_timeout();
     if (totp_display_deadline_us &&
         esp_timer_get_time() >= totp_display_deadline_us) {
-      totp_display_deadline_us = 0;
-      memset(totp_secret, 0, sizeof(totp_secret));
+      clear_totp_display();
       show_default_screen();
     }
   }

@@ -24,9 +24,12 @@ type DoorSyncStore interface {
 	AcceptSyncFromHTTP(ctx context.Context, door, code, publicKey string) error
 	ReadOwnerCredentials(ctx context.Context, door string) (publicKey, secret string, err error)
 	SaveTOTPSecret(ctx context.Context, door, publicKey, candidate string) (string, error)
+	ConfirmTOTPSecret(ctx context.Context, door, publicKey, secret string) error
+	ReadAccessPolicy(ctx context.Context, door string) (publicKey string, methods []string, err error)
+	SaveAccessPolicy(ctx context.Context, door, publicKey string, methods []string, issuedAt int64) error
 }
 
-// HandleRequest routes door sync and TOTP requests.
+// HandleRequest routes door sync, TOTP, and access settings requests.
 func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries DoorSyncStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	if request.RequestContext.HTTP.Method != "POST" {
 		return response(405, `{"error":"method not allowed"}`)
@@ -37,7 +40,11 @@ func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest,
 	case "/totp/setup":
 		return handleTOTPSetup(ctx, request, thingName, doorSyncQueries, publish)
 	case "/totp/verify":
-		return handleTOTPVerify(ctx, request, thingName, doorSyncQueries)
+		return handleTOTPCode(ctx, request, thingName, doorSyncQueries, nil)
+	case "/totp/confirm":
+		return handleTOTPCode(ctx, request, thingName, doorSyncQueries, publish)
+	case "/access/settings/read", "/access/settings/save":
+		return handleAccessSettings(ctx, request, thingName, doorSyncQueries)
 	default:
 		return response(404, `{"error":"not found"}`)
 	}

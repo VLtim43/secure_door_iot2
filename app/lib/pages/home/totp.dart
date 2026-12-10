@@ -45,7 +45,7 @@ class _TotpPageState extends State<TotpPage> {
       final secret = await DoorApi.storage.read(key: _secretKey);
       if (!mounted) return;
       if (secret != null && totpSecretPattern.hasMatch(secret)) {
-        _startTimer(secret);
+        _startTimer(_decodeSecret(secret));
       }
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not load the saved secret.');
@@ -54,7 +54,7 @@ class _TotpPageState extends State<TotpPage> {
     }
   }
 
-  // Ask the door to show the QR, collect it, and save it for offline codes.
+  // Collect the secret, confirm the first code, then save it for offline use.
   Future<void> _requestTotp() async {
     if (_requesting) return;
     setState(() {
@@ -69,8 +69,11 @@ class _TotpPageState extends State<TotpPage> {
         MaterialPageRoute(builder: (_) => const TotpEnrollmentPage()),
       );
       if (secret == null || !mounted) return;
+      final hmac = _decodeSecret(secret);
+      final step = DateTime.now().millisecondsSinceEpoch ~/ _periodMs;
+      await DoorApi.confirmTotp(_code(hmac, step));
       await DoorApi.storage.write(key: _secretKey, value: secret);
-      if (mounted) _startTimer(secret);
+      if (mounted) _startTimer(hmac);
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
@@ -81,13 +84,17 @@ class _TotpPageState extends State<TotpPage> {
   }
 
   // Decode eight Base32 characters into the same five key bytes as Go.
-  void _startTimer(String secret) {
+  Hmac _decodeSecret(String secret) {
     var encoded = 0;
     for (final character in secret.split('')) {
       encoded = (encoded << 5) | _alphabet.indexOf(character);
     }
     final bytes = ByteData(8)..setUint64(0, encoded);
-    setState(() => _hmac = Hmac(sha1, bytes.buffer.asUint8List(3)));
+    return Hmac(sha1, bytes.buffer.asUint8List(3));
+  }
+
+  void _startTimer(Hmac hmac) {
+    setState(() => _hmac = hmac);
     _timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
       setState(() {});
     });
