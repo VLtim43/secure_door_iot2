@@ -7,6 +7,13 @@ after pressing IR Left. Linux uses manual entry.
 Run `flutter run` from this directory. Pass `--dart-define=PAIRING_URL=<function-url>`
 to use a different backend.
 
+In debug mode (`flutter run -d linux`), the app uses an in-memory demo instead of
+the backend. The sample pairing code and TOTP secret are filled in; tap **Pair
+device**, then **Request TOTP** and **Save secret** to preview the code screen.
+Settings can be changed without a door. **Restart demo** returns to pairing.
+Demo values are not real door credentials and reset when the app restarts.
+Release mode (`flutter run -d linux --release`) uses the real backend.
+
 ## Getting Started
 
 This project is a starting point for a Flutter application.

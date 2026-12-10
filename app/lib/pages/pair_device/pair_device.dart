@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../door_api.dart';
+import '../../debug_demo.dart';
 
 class PairDevicePage extends StatefulWidget {
   const PairDevicePage({super.key, required this.onPaired});
@@ -12,7 +13,9 @@ class PairDevicePage extends StatefulWidget {
 }
 
 class _PairDevicePageState extends State<PairDevicePage> {
-  final _code = TextEditingController();
+  final _code = TextEditingController(
+    text: DebugDemo.enabled ? DebugDemo.pairingCode : '',
+  );
   bool _sending = false;
   String? _error;
 
@@ -35,6 +38,10 @@ class _PairDevicePageState extends State<PairDevicePage> {
       _error = null;
     });
     try {
+      if (DebugDemo.enabled) {
+        widget.onPaired(DebugDemo.doorId);
+        return;
+      }
       final doorId = await DoorApi.pair(code);
       if (!mounted) return;
       widget.onPaired(doorId);
@@ -52,24 +59,48 @@ class _PairDevicePageState extends State<PairDevicePage> {
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
-        child: SizedBox(
-          width: 320,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('Press the door button once to show a setup code.'),
-              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Icon(
+                  Icons.door_front_door_outlined,
+                  size: 40,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'Connect your door',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                DebugDemo.enabled
+                    ? 'Preview pairing without a door or backend. The sample code is already filled in.'
+                    : 'Press the door button once, then enter the setup code shown on its display.',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 28),
+              const Text('Door setup code'),
+              const SizedBox(height: 8),
               TextField(
                 controller: _code,
                 enabled: !_sending,
                 textCapitalization: TextCapitalization.characters,
                 decoration: InputDecoration(
-                  labelText: 'Door setup code',
+                  hintText: 'Enter the code',
+                  prefixIcon: const Icon(Icons.key_outlined),
                   errorText: _error,
                   errorMaxLines: 3,
                 ),
                 onSubmitted: (_) => _pair(),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
               FilledButton(
                 onPressed: _sending ? null : _pair,
                 child: Text(_sending ? 'Pairing…' : 'Pair device'),

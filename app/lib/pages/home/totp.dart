@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
 import '../../door_api.dart';
+import '../../debug_demo.dart';
 import 'totp_enrollment.dart';
 
 class TotpPage extends StatefulWidget {
@@ -41,6 +42,12 @@ class _TotpPageState extends State<TotpPage> {
   }
 
   Future<void> _loadSecret() async {
+    if (DebugDemo.enabled) {
+      final secret = DebugDemo.secret;
+      if (secret != null) _startTimer(_decodeSecret(secret));
+      setState(() => _loading = false);
+      return;
+    }
     try {
       final secret = await DoorApi.storage.read(key: _secretKey);
       if (!mounted) return;
@@ -62,7 +69,7 @@ class _TotpPageState extends State<TotpPage> {
       _error = null;
     });
     try {
-      await DoorApi.requestTotp(widget.doorId);
+      if (!DebugDemo.enabled) await DoorApi.requestTotp(widget.doorId);
       if (!mounted) return;
       final secret = await Navigator.push<String>(
         context,
@@ -71,8 +78,12 @@ class _TotpPageState extends State<TotpPage> {
       if (secret == null || !mounted) return;
       final hmac = _decodeSecret(secret);
       final step = DateTime.now().millisecondsSinceEpoch ~/ _periodMs;
-      await DoorApi.confirmTotp(_code(hmac, step));
-      await DoorApi.storage.write(key: _secretKey, value: secret);
+      if (DebugDemo.enabled) {
+        DebugDemo.secret = secret;
+      } else {
+        await DoorApi.confirmTotp(_code(hmac, step));
+        await DoorApi.storage.write(key: _secretKey, value: secret);
+      }
       if (mounted) _startTimer(hmac);
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -117,15 +128,51 @@ class _TotpPageState extends State<TotpPage> {
     if (_loading) return const Center(child: CircularProgressIndicator());
     if (hmac == null) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            FilledButton(
-              onPressed: _requesting ? null : _requestTotp,
-              child: Text(_requesting ? 'Requesting…' : 'Request TOTP'),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Icon(
+                    Icons.lock_clock_outlined,
+                    size: 40,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  'One-time codes',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  DebugDemo.enabled
+                      ? 'Try setup with a sample secret. No backend or door is needed.'
+                      : 'Set up a rotating code to use with your door.',
+                ),
+                const SizedBox(height: 28),
+                FilledButton(
+                  onPressed: _requesting ? null : _requestTotp,
+                  child: Text(_requesting ? 'Requesting…' : 'Request TOTP'),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    _error!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
+              ],
             ),
-            if (_error != null) Text(_error!, textAlign: TextAlign.center),
-          ],
+          ),
         ),
       );
     }
@@ -133,29 +180,65 @@ class _TotpPageState extends State<TotpPage> {
     final now = DateTime.now().millisecondsSinceEpoch;
     final remaining = _periodMs - now % _periodMs;
     return Center(
-      child: SizedBox.square(
-        dimension: 200,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Positioned.fill(
-              child: CircularProgressIndicator(
-                value: remaining / _periodMs,
-                strokeWidth: 6,
-                semanticsLabel: 'Time remaining',
-              ),
-            ),
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _code(hmac, now ~/ _periodMs),
-                  style: Theme.of(context).textTheme.displaySmall,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                DebugDemo.enabled
+                    ? 'DEMO CODE • NOT FOR A REAL DOOR'
+                    : 'YOUR ACCESS CODE',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                  letterSpacing: 1.5,
                 ),
-                Text('${(remaining / 1000).ceil()} s'),
-              ],
-            ),
-          ],
+              ),
+              const SizedBox(height: 32),
+              SizedBox.square(
+                dimension: 210,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Positioned.fill(
+                      child: CircularProgressIndicator(
+                        value: remaining / _periodMs,
+                        strokeWidth: 6,
+                        strokeCap: StrokeCap.round,
+                        backgroundColor: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest,
+                        semanticsLabel: 'Time remaining',
+                      ),
+                    ),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _code(hmac, now ~/ _periodMs),
+                          style: Theme.of(context).textTheme.displaySmall
+                              ?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 2,
+                              ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text('${(remaining / 1000).ceil()} s remaining'),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 32),
+              Text(
+                'A new code appears every 30 seconds.',
+                style: Theme.of(context).textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
         ),
       ),
     );

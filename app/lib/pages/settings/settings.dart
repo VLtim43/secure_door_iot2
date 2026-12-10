@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../door_api.dart';
+import '../../debug_demo.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.doorId});
@@ -31,10 +32,23 @@ class _SettingsPageState extends State<SettingsPage> {
       _message = null;
     });
     try {
-      final methods = await DoorApi.accessMethods(
-        widget.doorId!,
-        methods: save ? ['rfid', if (_totp) 'totp', if (_pin) 'pin'] : null,
-      );
+      final List<String> methods;
+      if (DebugDemo.enabled) {
+        if (save) {
+          DebugDemo.totp = _totp;
+          DebugDemo.pin = _pin;
+        }
+        methods = [
+          'rfid',
+          if (DebugDemo.totp) 'totp',
+          if (DebugDemo.pin) 'pin',
+        ];
+      } else {
+        methods = await DoorApi.accessMethods(
+          widget.doorId!,
+          methods: save ? ['rfid', if (_totp) 'totp', if (_pin) 'pin'] : null,
+        );
+      }
       if (!mounted) return;
       setState(() {
         _totp = methods.contains('totp');
@@ -62,45 +76,100 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     if (widget.doorId == null) {
-      return const Center(
-        child: Text('Pair a door to change access settings.'),
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.tune_outlined,
+                  size: 48,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  'Access settings',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Pair a door to change access settings.',
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
     if (_busy && !_loaded) {
       return const Center(child: CircularProgressIndicator());
     }
-    return ListView(
-      padding: const EdgeInsets.all(24),
-      children: [
-        Text('Access methods', style: Theme.of(context).textTheme.titleLarge),
-        const SwitchListTile(title: Text('RFID'), value: true, onChanged: null),
-        SwitchListTile(
-          title: const Text('TOTP'),
-          value: _totp,
-          onChanged: !_loaded || _busy
-              ? null
-              : (value) => setState(() {
-                  _totp = value;
-                  _message = null;
-                }),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            Text(
+              'Access methods',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Choose how you want to access your door.',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 24),
+            Column(
+              children: [
+                const SwitchListTile(
+                  secondary: Icon(Icons.contactless_outlined),
+                  title: Text('RFID'),
+                  subtitle: Text('Always required'),
+                  value: true,
+                  onChanged: null,
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.password_outlined),
+                  title: const Text('TOTP'),
+                  subtitle: const Text('Rotating one-time code'),
+                  value: _totp,
+                  onChanged: !_loaded || _busy
+                      ? null
+                      : (value) => setState(() {
+                          _totp = value;
+                          _message = null;
+                        }),
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.pin_outlined),
+                  title: const Text('Numeric password'),
+                  value: _pin,
+                  onChanged: !_loaded || _busy
+                      ? null
+                      : (value) => setState(() {
+                          _pin = value;
+                          _message = null;
+                        }),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: _busy ? null : () => _syncSettings(save: _loaded),
+              child: Text(!_loaded ? 'Retry' : (_busy ? 'Saving…' : 'Save')),
+            ),
+            if (_message != null) ...[
+              const SizedBox(height: 12),
+              Text(_message!, textAlign: TextAlign.center),
+            ],
+          ],
         ),
-        SwitchListTile(
-          title: const Text('Numeric password'),
-          value: _pin,
-          onChanged: !_loaded || _busy
-              ? null
-              : (value) => setState(() {
-                  _pin = value;
-                  _message = null;
-                }),
-        ),
-        const SizedBox(height: 12),
-        FilledButton(
-          onPressed: _busy ? null : () => _syncSettings(save: _loaded),
-          child: Text(!_loaded ? 'Retry' : (_busy ? 'Saving…' : 'Save')),
-        ),
-        if (_message != null) Text(_message!),
-      ],
+      ),
     );
   }
 }

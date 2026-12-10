@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'door_api.dart';
+import 'debug_demo.dart';
 import 'pages/activity/activity.dart';
 import 'pages/home/totp.dart';
 import 'pages/pair_device/pair_device.dart';
@@ -27,6 +28,10 @@ class _AppShellState extends State<AppShell> {
 
   // Restore the local pairing before showing the TOTP tab.
   Future<void> loadPairedDoor() async {
+    if (DebugDemo.enabled) {
+      setState(() => loading = false);
+      return;
+    }
     try {
       final doorId = await DoorApi.pairedDoor();
       if (!mounted) return;
@@ -68,8 +73,36 @@ class _AppShellState extends State<AppShell> {
 
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: Colors.cyan,
-        title: const Text('Secure Door'),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.shield_outlined),
+            SizedBox(width: 12),
+            Text('Secure Door'),
+          ],
+        ),
+        actions: DebugDemo.enabled
+            ? [
+                if (paired)
+                  TextButton(
+                    onPressed: () {
+                      DebugDemo.reset();
+                      setState(() {
+                        pairedDoorId = null;
+                        selectedIndex = 0;
+                      });
+                    },
+                    child: const Text('Restart demo'),
+                  )
+                else
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.only(right: 16),
+                      child: Text('DEMO'),
+                    ),
+                  ),
+              ]
+            : null,
       ),
       body: loadError != null
           ? Center(child: Text(loadError!))
@@ -88,25 +121,30 @@ class _AppShellState extends State<AppShell> {
               destinations: paired
                   ? const [
                       NavigationDestination(
-                        icon: Icon(Icons.password),
+                        icon: Icon(Icons.password_outlined),
+                        selectedIcon: Icon(Icons.password),
                         label: 'TOTP',
                       ),
                       NavigationDestination(
-                        icon: Icon(Icons.history),
+                        icon: Icon(Icons.history_outlined),
+                        selectedIcon: Icon(Icons.history),
                         label: 'Activity',
                       ),
                       NavigationDestination(
-                        icon: Icon(Icons.settings),
+                        icon: Icon(Icons.settings_outlined),
+                        selectedIcon: Icon(Icons.settings),
                         label: 'Settings',
                       ),
                     ]
                   : const [
                       NavigationDestination(
-                        icon: Icon(Icons.link),
+                        icon: Icon(Icons.link_outlined),
+                        selectedIcon: Icon(Icons.link),
                         label: 'Pair Device',
                       ),
                       NavigationDestination(
-                        icon: Icon(Icons.settings),
+                        icon: Icon(Icons.settings_outlined),
+                        selectedIcon: Icon(Icons.settings),
                         label: 'Settings',
                       ),
                     ],
