@@ -9,24 +9,39 @@
 
 static const char* TAG = "OLED";
 static ssd1306_handle_t s_display_handle;
+static bool s_wifi_connected;
 static bool s_mqtt_connected;
 static bool s_qrcode_visible;
 
-enum { OLED_MQTT_ICON_X = 120 };
+enum {
+  OLED_AWS_ICON_X = 112,
+  OLED_WIFI_ICON_X = 120,
+};
 
 // SSD1306 page bytes: one byte per vertical column of the 8x8 Wi-Fi icon.
 static const uint8_t WIFI_ICON_8X8[] = {0x04, 0x12, 0x09, 0x65,
                                         0x65, 0x09, 0x12, 0x04};
 static const uint8_t BLANK_ICON_8X8[8] = {0};
+static const uint8_t AWS_ICON_8X8[] = {0x7e, 0x09, 0x09, 0x09,
+                                       0x7e, 0x00, 0x00, 0x00};
 
-// Draw the MQTT connectivity icon in the OLED's top-right corner.
+// Draw Wi-Fi and AWS connectivity indicators in the OLED's top-right corner.
 static void oled_display_update_mqtt_icon(void) {
-  const uint8_t* icon = s_mqtt_connected ? WIFI_ICON_8X8 : BLANK_ICON_8X8;
+  const uint8_t* wifi_icon = s_wifi_connected ? WIFI_ICON_8X8 : BLANK_ICON_8X8;
+  const uint8_t* aws_icon = s_mqtt_connected ? AWS_ICON_8X8 : BLANK_ICON_8X8;
   ESP_ERROR_CHECK(ssd1306_display_image(s_display_handle, 0,
-                                        OLED_MQTT_ICON_X, icon, 8));
+                                        OLED_WIFI_ICON_X, wifi_icon, 8));
+  ESP_ERROR_CHECK(ssd1306_display_image(s_display_handle, 0,
+                                        OLED_AWS_ICON_X, aws_icon, 8));
 }
 
-// Cache connectivity state and refresh the icon unless a QR fills the screen.
+void oled_display_set_wifi_connected(bool connected) {
+  s_wifi_connected = connected;
+  if (s_display_handle && !s_qrcode_visible) {
+    oled_display_update_mqtt_icon();
+  }
+}
+
 void oled_display_set_mqtt_connected(bool connected) {
   s_mqtt_connected = connected;
   if (s_display_handle && !s_qrcode_visible) {
@@ -40,7 +55,6 @@ void oled_display_show_text(const char* text) {
     return;
   }
 
-  // Main screen: status icon on top row, text on remaining rows.
   ESP_ERROR_CHECK(ssd1306_clear_display(s_display_handle, false));
   for (unsigned page = 1; page < 8 && *text != '\0'; page++) {
     char line[17];

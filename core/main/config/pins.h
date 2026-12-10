@@ -23,7 +23,8 @@
 #define OLED_I2C_SCL_GPIO 22
 
 // Servo control signal; power servo from external 5V supply with shared GND.
-#define SERVO_SIGNAL_GPIO 27
+#define SERVO_SIGNAL_GPIO 14
 
-// Debug button between GPIO and GND; one click opens, two start door sync.
+// Debug button between GPIO and GND; one click toggles sync, two open the door,
+// three clear local sync status.
 #define BUTTON_GPIO 32

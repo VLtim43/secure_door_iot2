@@ -4,7 +4,9 @@
 
 // Restore the saved sync state and start the controller task.
 void controller_start(void);
-// Queue a button request to start or cancel sync.
+// Queue a single-click request to open the door for five seconds.
+void controller_request_open(void);
+// Queue a double-click request to start or cancel sync.
 void controller_request_sync_toggle(void);
 // Queue a three-click request to clear local sync state.
 void controller_clear_sync_status(void);
@@ -18,5 +20,6 @@ void controller_show_sync_qr(void);
 void controller_show_sync_text(void);
 // Queue MQTT connection state for the OLED icon.
 void controller_update_mqtt_connection(bool connected);
+void controller_update_wifi_connection(bool connected);
 // Queue Wi-Fi/MQTT status without covering an active sync code.
 void controller_show_network_status(const char* message);

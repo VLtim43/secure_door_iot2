@@ -30,6 +30,7 @@ enum {
   POLL_MS = 50,
   BLINK_US = 250000,
   CARD_FEEDBACK_US = 5000000,
+  SYNC_RESULT_BLINK_MS = 150,
   MAX_SYNC_STATUS_LENGTH = 256,
 };
 
@@ -40,15 +41,18 @@ typedef enum {
 } door_state_t;
 
 typedef enum {
+  EVENT_OPEN_REQUEST,
   EVENT_SYNC_TOGGLE,
   EVENT_CLEAR_SYNC,
   EVENT_CARD_PRESENTED,
   EVENT_CARD_REMOVED,
   EVENT_CARD_DECISION,
+  EVENT_SERVO_STATE,
   EVENT_SHOW_QR,
   EVENT_SHOW_TEXT,
   EVENT_SYNC_STATUS,
   EVENT_MQTT_CONNECTION,
+  EVENT_WIFI_CONNECTION,
   EVENT_NETWORK_STATUS,
 } event_type_t;
 
@@ -59,6 +63,10 @@ typedef struct {
       char payload[MAX_SYNC_STATUS_LENGTH];
       size_t length;
     } mqtt_message;
+    struct {
+      servo_event_t event;
+      int seconds;
+    } servo;
     char uid[64];
     char status[32];
     bool connected;
@@ -86,6 +94,19 @@ static void queue_controller_event(const controller_event_t* event) {
   if (!events || xQueueSend(events, event, 0) != pdTRUE) {
     ESP_LOGW(TAG, "Controller event queue full");
   }
+}
+
+static void on_servo_event(servo_event_t event_type, int seconds) {
+  controller_event_t event = {.type = EVENT_SERVO_STATE};
+  event.data.servo.event = event_type;
+  event.data.servo.seconds = seconds;
+  queue_controller_event(&event);
+}
+
+// Queue an open request from the debug button.
+void controller_request_open(void) {
+  controller_event_t event = {.type = EVENT_OPEN_REQUEST};
+  queue_controller_event(&event);
 }
 
 // Send button request to the task that owns the sync window.
@@ -132,6 +153,12 @@ void controller_show_sync_text(void) {
 // Update the OLED connection icon from the controller task.
 void controller_update_mqtt_connection(bool connected) {
   controller_event_t event = {.type = EVENT_MQTT_CONNECTION};
+  event.data.connected = connected;
+  queue_controller_event(&event);
+}
+
+void controller_update_wifi_connection(bool connected) {
+  controller_event_t event = {.type = EVENT_WIFI_CONNECTION};
   event.data.connected = connected;
   queue_controller_event(&event);
 }
@@ -252,6 +279,13 @@ static void clear_sync_window(void) {
   rgb_led_set_color(RGB_LED_COLOR_OFF);
 }
 
+// Blink one result color without changing the controller's state.
+static void blink_sync_result(rgb_led_color_t color) {
+  rgb_led_set_color(color);
+  vTaskDelay(pdMS_TO_TICKS(SYNC_RESULT_BLINK_MS));
+  rgb_led_set_color(RGB_LED_COLOR_OFF);
+}
+
 // Restore normal screen and LED after temporary card feedback.
 static void show_default_screen(void) {
   card_feedback_deadline_us = 0;
@@ -263,6 +297,7 @@ static void show_default_screen(void) {
 static void start_sync_window(void) {
   if (!mqtt_is_connected()) {
     oled_display_show_text("Sync unavailable");
+    blink_sync_result(RGB_LED_COLOR_RED);
     return;
   }
 
@@ -276,6 +311,7 @@ static void start_sync_window(void) {
   struct timeval now;
   if (gettimeofday(&now, NULL) != 0) {
     oled_display_show_text("Sync unavailable");
+    blink_sync_result(RGB_LED_COLOR_RED);
     return;
   }
   new_window.issued_at_us =
@@ -285,6 +321,7 @@ static void start_sync_window(void) {
   if (!publish_sync_window("start")) {
     clear_sync_window();
     oled_display_show_text("Sync unavailable");
+    blink_sync_result(RGB_LED_COLOR_RED);
     return;
   }
 
@@ -305,17 +342,20 @@ static void cancel_sync_window(bool user_cancelled) {
   clear_sync_window();
   door_state = DOOR_UNSYNCED;
   oled_display_show_text(user_cancelled ? "Sync canceled" : "Sync expired");
+  blink_sync_result(RGB_LED_COLOR_RED);
 }
 
 // Persist a matching backend acceptance before entering the synced state.
 static void complete_sync(void) {
   if (!save_sync_status_to_nvs()) {
     oled_display_show_text("Sync save failed");
+    blink_sync_result(RGB_LED_COLOR_RED);
     return;
   }
   clear_sync_window();
   door_state = DOOR_SYNCED;
   oled_display_show_text("Device synced");
+  blink_sync_result(RGB_LED_COLOR_GREEN);
 }
 
 // Show RFID result and open only after backend grants access.
@@ -371,6 +411,7 @@ static void forget_sync_status(void) {
   }
   if (!clear_saved_sync_status()) {
     oled_display_show_text("Sync reset failed");
+    blink_sync_result(RGB_LED_COLOR_RED);
     return;
   }
   door_state = DOOR_UNSYNCED;
@@ -405,6 +446,9 @@ static void handle_mqtt_sync_status(const char* payload, size_t length) {
 // Route inputs according to the current sync state.
 static void handle_controller_event(const controller_event_t* event) {
   switch (event->type) {
+    case EVENT_OPEN_REQUEST:
+      servo_request_open();
+      break;
     case EVENT_SYNC_TOGGLE:
       if (door_state == DOOR_UNSYNCED) {
         start_sync_window();
@@ -443,12 +487,29 @@ static void handle_controller_event(const controller_event_t* event) {
       show_card_access_result(rfid_access_handle_decision(
           event->data.mqtt_message.payload, event->data.mqtt_message.length));
       break;
+    case EVENT_SERVO_STATE:
+      if (event->data.servo.event == SERVO_EVENT_OPENING ||
+          event->data.servo.event == SERVO_EVENT_COUNTDOWN) {
+        rgb_led_set_color(RGB_LED_COLOR_YELLOW);
+      } else if (event->data.servo.event == SERVO_EVENT_CLOSING) {
+        oled_display_show_text("Closing");
+      } else if (event->data.servo.event == SERVO_EVENT_CLOSED) {
+        rgb_led_set_color(RGB_LED_COLOR_OFF);
+        oled_display_show_text(door_state == DOOR_SYNCED ? "Ready" : "Not synced");
+      }
+      if (event->data.servo.event == SERVO_EVENT_OPENING) {
+        oled_display_show_text("Opening door");
+      }
+      break;
     case EVENT_MQTT_CONNECTION:
       oled_display_set_mqtt_connected(event->data.connected);
       if (event->data.connected && door_state != DOOR_SYNCING &&
           !card_feedback_deadline_us) {
         oled_display_show_text("AWS connected");
       }
+      break;
+    case EVENT_WIFI_CONNECTION:
+      oled_display_set_wifi_connected(event->data.connected);
       break;
     case EVENT_NETWORK_STATUS:
       if (door_state != DOOR_SYNCING && !card_feedback_deadline_us) {
@@ -495,6 +556,7 @@ static void controller_task(void* arg) {
 // Restore saved sync state, register MQTT status, and start the event loop.
 void controller_start(void) {
   door_state = check_saved_sync_status() ? DOOR_SYNCED : DOOR_UNSYNCED;
+  servo_set_event_callback(on_servo_event);
   oled_display_show_text(door_state == DOOR_SYNCED ? "Ready" : "Not synced");
 
   events = xQueueCreate(12, sizeof(controller_event_t));

@@ -24,6 +24,7 @@ static void on_wifi_event(void* arg, esp_event_base_t base, int32_t event_id,
   (void)arg;
   if (base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
     xEventGroupSetBits(wifi_events, WIFI_CONNECTED);
+    controller_update_wifi_connection(true);
     controller_show_network_status("WiFi connected");
     return;
   }
@@ -34,6 +35,7 @@ static void on_wifi_event(void* arg, esp_event_base_t base, int32_t event_id,
   switch (event_id) {
     case WIFI_EVENT_STA_START:
       xEventGroupClearBits(wifi_events, WIFI_CONNECTED);
+      controller_update_wifi_connection(false);
       esp_wifi_connect();
       break;
     case WIFI_EVENT_STA_DISCONNECTED: {
