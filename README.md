@@ -12,14 +12,12 @@ flowchart LR
     IOT["IoT Core"]
     LAMBDA["Lambda (Backend)"]
     DB["DynamoDB (Storage)"]
-    URL["Lambda Function URL"]
 
     ESP -->|Cache| ESP
     ESP -->|MQTTS| IOT
     IOT <--> LAMBDA
     LAMBDA <--> DB
-    APP -->|HTTPS| URL
-    URL --> LAMBDA
+    APP -->|HTTPS / Function URL| LAMBDA
 ```
 
 ## AWS services
