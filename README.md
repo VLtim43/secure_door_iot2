@@ -36,17 +36,12 @@ flowchart LR
 sequenceDiagram
     participant ESP as ESP32
     participant App as Flutter App
-    participant IoT as AWS IoT
-    participant Lambda
-    participant DB as DynamoDB
+    participant Backend
     Note over ESP: One click starts sync and shows a code
-    ESP->>IoT: MQTT sync code
-    IoT->>Lambda: IoT rule invokes Lambda
-    App->>Lambda: HTTPS code + public key
-    Lambda->>DB: Save owner key
-    Lambda->>IoT: MQTT sync-status accepted
-    IoT->>ESP: Accepted code
-    Lambda-->>App: Accepted
+    ESP->>Backend: MQTT sync code
+    App->>Backend: HTTPS code + public key
+    Backend-->>ESP: MQTT accepted
+    Backend-->>App: Accepted
 ```
 
 Flutter sends the code and public key. The owner key is saved locally for signed requests.
