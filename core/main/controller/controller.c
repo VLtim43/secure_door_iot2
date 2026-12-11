@@ -443,7 +443,7 @@ static void show_totp_code_prompt(const char* title) {
   }
   masked[6] = '\0';
   char text[80];
-  snprintf(text, sizeof(text), "%s\n%s\n6th digit sends\n*: clear #:cancel",
+  snprintf(text, sizeof(text), "%s\n%s\n6th digit sends\n*:clear #:cancel",
            title, masked);
   oled_display_show_text(text);
 }
@@ -716,7 +716,7 @@ static bool offline_card_allowed(const char* uid) {
   return false;
 }
 
-// Open for a cached RFID card while MQTT is unavailable.
+// Open for a cached RFID card only while Wi-Fi is unavailable.
 static void handle_offline_card(const char* uid) {
   if (!offline_card_allowed(uid) || !servo_request_open()) {
     show_card_access_result(RFID_ACCESS_DENIED);
@@ -834,8 +834,10 @@ static void handle_controller_event(const controller_event_t* event) {
       break;
     case EVENT_CARD_PRESENTED:
       if (door_state == DOOR_SYNCED && !servo_busy && !card_feedback_deadline_us) {
-        if (!mqtt_is_connected()) {
+        if (!wifi_clock_is_connected()) {
           handle_offline_card(event->data.uid);
+        } else if (!mqtt_is_connected()) {
+          show_card_access_result(RFID_ACCESS_OFFLINE);
         } else {
           show_card_access_result(rfid_access_request(event->data.uid));
         }

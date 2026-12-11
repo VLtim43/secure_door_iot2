@@ -100,6 +100,7 @@ static void on_wifi_event(void* arg, esp_event_base_t base, int32_t event_id,
       break;
     case WIFI_EVENT_STA_DISCONNECTED: {
       xEventGroupClearBits(wifi_events, WIFI_CONNECTED);
+      controller_update_wifi_connection(false);
       const wifi_event_sta_disconnected_t* disconnected = data;
       ESP_LOGW(TAG, "WiFi disconnected (reason %d)", disconnected->reason);
       controller_show_network_status("WiFi offline");
@@ -109,6 +110,10 @@ static void on_wifi_event(void* arg, esp_event_base_t base, int32_t event_id,
       break;
     }
   }
+}
+
+bool wifi_clock_is_connected(void) {
+  return wifi_events && (xEventGroupGetBits(wifi_events) & WIFI_CONNECTED);
 }
 
 static void finish_offline_simulation(void* arg) {

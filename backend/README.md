@@ -10,7 +10,6 @@ go build ./...
 From the repository root, package with `bash backend/build.sh`, review
 `terraform -chdir=terraform plan`, then apply when ready. Deploy the matching ESP32
 firmware too; the new decision protocol is not compatible with legacy firmware.
-Applying also deletes the removed, unused legacy `pairings` table.
 
 ## Storage
 
@@ -25,11 +24,7 @@ Terraform creates door-prefixed tables:
 
 ## Routes
 
-POST endpoints: `/sync/accept`, `/totp/setup`, `/totp/confirm`, `/totp/verify`,
-`/access/settings/read`, `/access/settings/save`, and `/access/activity`.
-
-MQTT inputs under `doors/<door>/`: `sync`, `card-read`, `access-response`, and `servo-opening`.
-Outputs: `sync-status`, `totp-setup`, and `decision`.
+[HTTP routes](../README.md#http-routes) · [MQTT topics](../README.md#mqtt-topics)
 
 An access attempt starts with RFID, reads the policy once, and replies with:
 

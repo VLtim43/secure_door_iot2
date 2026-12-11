@@ -227,6 +227,6 @@ void rfid_access_prompt(char* output, size_t size) {
   masked[CODE_LENGTH] = '\0';
   int seconds = (int)((request.deadline_us - esp_timer_get_time() + 999999) / 1000000);
   if (seconds < 0) seconds = 0;
-  snprintf(output, size, "Method %d/%d\nEnter %s\n%s\n%d s\n6th digit sends\n*: clear #:cancel",
+  snprintf(output, size, "Method %d/%d\nEnter %s\n%s\n%d s\n6th digit sends\n*:clear #:cancel",
            request.step, request.total, request.method, masked, seconds);
 }

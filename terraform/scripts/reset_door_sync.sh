@@ -16,9 +16,16 @@ if ! command -v jq >/dev/null; then
   exit 1
 fi
 
+for table in "$sync_table" "$owners_table" "$attempts_table"; do
+  if [[ "$table" == "$cards_table" || "$table" == "${thing_name}-allowed-cards" ]]; then
+    echo "Refusing to clear the RFID allowlist table: $table" >&2
+    exit 1
+  fi
+done
+
 if [[ "${1:-}" != "--yes" ]]; then
   read -r -p \
-    "Delete all cloud data except RFID UIDs for ${thing_name} in ${region}? [y/N] " answer
+    "Clear ${sync_table}, ${owners_table}, and ${attempts_table} in ${region}? [y/N] " answer
   [[ "$answer" == "y" || "$answer" == "Y" ]] || exit 0
 fi
 

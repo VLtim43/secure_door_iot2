@@ -1,3 +1,5 @@
+# Secure Door IoT
+
 ![ESP32](https://img.shields.io/badge/ESP32-E7352C?style=for-the-badge&logo=espressif&logoColor=white)
 ![C](https://img.shields.io/badge/C-A8B9CC?style=for-the-badge&logo=c&logoColor=white)
 ![Go](https://img.shields.io/badge/Go-00ADD8?style=for-the-badge&logo=go&logoColor=white)
@@ -7,14 +9,13 @@
 
 ```mermaid
 flowchart LR
-    ESP["ESP32"]
+    ESP["ESP32 with local RFID cache"]
     APP["Flutter App"]
     IOT["IoT Core"]
     LAMBDA["Lambda (Backend)"]
     DB["DynamoDB (Storage)"]
 
-    ESP -->|Cache| ESP
-    ESP -->|MQTTS| IOT
+    ESP <-->|MQTT over TLS| IOT
     IOT <--> LAMBDA
     LAMBDA <--> DB
     APP -->|HTTPS / Function URL| LAMBDA
@@ -25,29 +26,26 @@ flowchart LR
 | Service | Purpose | Provisioning |
 | --- | --- | --- |
 | AWS IoT Core | Authenticated ESP32 MQTT, topics, RFID and door sync rules | Terraform creates the Thing, certificate, policy, and topic rules in `terraform/aws_iot.tf` and `terraform/aws_lambda.tf` |
-| AWS Lambda | One Go backend for RFID decisions and door sync | `backend/build.sh`, `terraform/aws_lambda.tf` |
-| Lambda Function URL | Public HTTPS endpoint for door sync | `terraform/aws_lambda.tf` |
-| DynamoDB | RFID allowlist, door sync windows, and owner keys | `terraform/aws_dynamodb.tf`, `terraform/aws_door_sync.tf` |
+| AWS Lambda | One Go backend for HTTPS, IoT events, and timeout sweeps | `terraform/aws_lambda.tf` |
+| Lambda Function URL | HTTPS entry point for Flutter | `terraform/aws_lambda.tf` |
+| DynamoDB | Cards, pairing windows, owners, and access attempts | `terraform/aws_dynamodb.tf`, `terraform/aws_door_sync.tf`, `terraform/aws_access_attempts.tf` |
 | IAM | Limits Lambda and ESP32 permissions; allows IoT to invoke Lambda | Terraform defines roles, policies, and invocation permissions in `terraform/aws_lambda.tf` and `terraform/aws_iot.tf` |
 
-## Door sync over Wi-Fi and AWS IoT
+## Door sync
 
 ```mermaid
 sequenceDiagram
     participant ESP as ESP32
     participant App as Flutter App
     participant Backend
-    Note over ESP: One click starts sync and shows a code
-    ESP-->>App: Shows code; user enters it
-    ESP->>Backend: MQTT sync code
+    Note over ESP: One click starts sync
+    ESP->>Backend: Register code over MQTT
+    ESP-->>App: User types the displayed code
     App->>Backend: HTTPS code + public key
-    Backend-->>ESP: MQTT accepted
-    Backend-->>App: Accepted
+    Note over Backend: Validate code and save owner
+    Backend-->>ESP: MQTT confirmation
+    Backend-->>App: HTTP 200
 ```
-
-Flutter sends the code and public key. The owner key is saved locally for signed requests.
-
-ESP32 saves the accepted state in NVS.
 
 ## Debug button
 
@@ -63,13 +61,13 @@ ESP32 saves the accepted state in NVS.
 | Topic | Sender → receiver | Purpose |
 | --- | --- | --- |
 | `doors/<door>/card-read` | ESP32 → Lambda | RFID access request |
-| `doors/<door>/decision` | Lambda → ESP32 | Access decision |
+| `doors/<door>/decision` | Lambda → ESP32 | `grant`, `deny`, or `next` |
 | `doors/<door>/sync` | ESP32 → Lambda | `start` or `cancel` with `code`, `issued_at`, and `expires_at` |
-| `doors/<door>/sync-status` | Lambda → ESP32 | `accepted` with matching `code` after owner saved |
-| `doors/<door>/totp-setup` | Lambda → ESP32 | Eight-character Base32 `secret` and Unix `expires_at` for the setup display |
+| `doors/<door>/sync-status` | Lambda → ESP32 | `accepted` with matching `code`, or `reset` |
+| `doors/<door>/totp-setup` | Lambda → ESP32 | Setup secret or enrollment status |
 | `doors/<door>/totp-confirm` | ESP32 → Lambda | First TOTP code during enrollment |
-| `doors/<door>/access-response` | ESP32 → Lambda | TOTP access response |
-| `doors/<door>/servo-opening` | ESP32 → Lambda | Accepted door-opening event |
+| `doors/<door>/access-response` | ESP32 → Lambda | Submit TOTP or cancel attempt |
+| `doors/<door>/servo-opening` | ESP32 → Lambda | Servo open command accepted |
 
 IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route` from each topic.
 
@@ -79,8 +77,8 @@ IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route` from each topic.
 | --- | --- | --- |
 | `secure-door-01-allowed-cards` | `RFID_UID` | Card UIDs with `status`: `active` or `revoked`; only `active` grants access |
 | `secure-door-01-door-sync` | `door` | `code`, `status` (`pending`, `cancelled`, `accepted`), `issued_at`, `expires_at` (TTL) |
-| `secure-door-01-owners` | `door` | Owner public key and optional TOTP secret; no TTL |
-| `secure-door-01-pairings` | `device_id` | Legacy unused table; retained to avoid destroying existing data |
+| `secure-door-01-owners` | `door` | Owner public key, TOTP enrollment, and access policy |
+| `secure-door-01-access-attempts` | `door`, `request_id` | Policy snapshot, result, and opening timestamp; seven-day TTL |
 
 Current test cards:
 
@@ -92,26 +90,33 @@ Names use the configured `<thing_name>` prefix. After deploying, add the initial
 ```bash
 aws dynamodb put-item --region us-east-1 \
   --table-name secure-door-01-allowed-cards \
-  --item '{"RFID_UID":{"S":"21 B2 D6 06"}}'
+  --item '{"RFID_UID":{"S":"21 B2 D6 06"},"status":{"S":"active"}}'
 ```
 
 ## HTTP routes
 
 Function URL: `terraform -chdir=terraform output -raw pairing_url`
 
-| Route | JSON body | Responses |
+All routes use `POST`. Requests require owner-signed `issued_at` and `signature` except `/sync/accept`, `/totp/confirm`, and `/totp/verify`.
+
+| Route | Extra fields | Purpose |
 | --- | --- | --- |
-| `POST /sync/accept` | `code`: one-character OLED code; `public_key`: P-256 SPKI DER in standard padded Base64, no PEM headers | `200`: `{"status":"accepted","door_id":"secure-door-01"}`; `400`: malformed input; `409`: wrong code, unavailable window, or existing owner; `502`: owner saved but MQTT notification failed |
+| `/sync/accept` | `code`, `public_key` | Pair with the OLED code and a Base64 P-256 SPKI key |
+| `/sync/delete` | — | Remove cloud pairing and notify the door |
+| `/totp/setup` | — | Show enrollment secret on the door |
+| `/totp/ready` | — | Switch the door to IR code entry |
+| `/totp/status` | — | Check enrollment state |
+| `/totp/confirm` | `code` | Confirm enrollment through the API |
+| `/totp/verify` | `code` | Check a code without opening the door |
+| `/totp/revoke` | — | Remove TOTP and restore RFID-only policy |
+| `/access/settings/read` | — | Read access policy |
+| `/access/settings/save` | `methods` | Save RFID-only or RFID + TOTP policy |
+| `/access/activity` | — | Read recent attempts |
 
-## TOTP setup
+## TOTP enrollment
 
-1. `POST /totp/setup` with `issued_at` (Unix seconds) and `signature` (Base64 ASN.1 ECDSA signature). Sign the SHA-256 digest of `totp/setup\n<door ID>\n<issued_at>` with the paired private key, using LF separators and no trailing newline.
-2. On `202`, the backend has queued the secret for the ESP32. Scan the QR or press IR Left to show the eight characters for manual entry. IR Right returns to QR.
-3. Flutter Base32-decodes the secret and sends its first six-digit code to `POST /totp/confirm` with `{"code":"123456"}`. A valid code marks the owner record `totp_confirmed` and tells the ESP32 to clear the setup screen. Later codes are generated offline with HMAC-SHA1 and a 30-second step.
-4. `POST /totp/verify` checks a code without confirming enrollment or opening the door.
+1. Request TOTP in Flutter. Scan the OLED QR on Android or use IR Left for manual entry.
+2. Flutter calls `/totp/ready`. Enter its six-digit code on the IR remote.
+3. The sixth digit submits over MQTT. Lambda confirms enrollment.
 
-## TODO
-
-- Complete app/curl ↔ backend ↔ ESP32 sync flow, including private-key challenge proof.
-- Restore RFID access flow after sync.
-- Define device lifecycle: heartbeat/offline status, reset, inactivity expiry, and resync behavior.
+[Firmware and serial commands](core/README.md) · [App](app/README.md) · [Backend and deployment](backend/README.md)
