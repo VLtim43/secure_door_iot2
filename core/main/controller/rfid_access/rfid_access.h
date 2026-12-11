@@ -6,6 +6,7 @@
 typedef enum {
   RFID_ACCESS_NONE,
   RFID_ACCESS_CHECKING,
+  RFID_ACCESS_INPUT,
   RFID_ACCESS_GRANTED,
   RFID_ACCESS_DENIED,
   RFID_ACCESS_OFFLINE,
@@ -24,3 +25,10 @@ rfid_access_result_t rfid_access_check_timeout(void);
 
 // Report whether one backend decision is pending.
 bool rfid_access_is_pending(void);
+
+// Controller-owned input and cancellation for an entire multi-method attempt.
+void rfid_access_digit(unsigned digit);
+void rfid_access_erase(void);
+rfid_access_result_t rfid_access_submit(void);
+void rfid_access_cancel(void);
+void rfid_access_prompt(char* output, size_t size);

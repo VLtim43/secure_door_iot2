@@ -4,9 +4,12 @@
 
 // Restore the saved sync state and start the controller task.
 void controller_start(void);
-// Queue a single-click request to open the door for five seconds.
-void controller_request_open(void);
-// Queue a double-click request to start or cancel sync.
+// Queue IR input for the active backend-requested authentication step.
+void controller_access_digit(unsigned digit);
+void controller_access_erase(void);
+void controller_access_submit(void);
+void controller_access_cancel(void);
+// Queue a single-click request to start or cancel sync.
 void controller_request_sync_toggle(void);
 // Queue a three-click request to clear local sync state.
 void controller_clear_sync_status(void);

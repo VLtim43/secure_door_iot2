@@ -5,6 +5,7 @@
 #include "components/rgb_led/rgb_led.h"
 #include "components/rfid/rfid.h"
 #include "components/servo/servo.h"
+#include "components/serial_console/serial_console.h"
 #include "esp_err.h"
 #include "controller/controller.h"
 #include "nvs_flash.h"
@@ -28,6 +29,7 @@ void app_main(void) {
   oled_display_start();
   servo_start();
   controller_start();
+  serial_console_start();
   debug_button_start();
   ir_remote_start();
   rfid_start();

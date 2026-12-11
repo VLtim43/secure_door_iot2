@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 
 	"secure_door_iot2/backend/src/dynamodb/doorSync"
+	"secure_door_iot2/backend/src/events/helpers"
 )
 
 // Read or save the ordered policy after checking the paired owner's signature.
@@ -47,16 +48,8 @@ func handleAccessSettings(ctx context.Context, request events.LambdaFunctionURLR
 		return response(401, `{"error":"invalid owner signature"}`)
 	}
 	if saving {
-		switch strings.Join(input.Methods, ",") {
-		case "rfid", "rfid,totp", "rfid,pin", "rfid,totp,pin":
-		default:
-			return response(400, `{"error":"methods must be RFID first, then optional TOTP and PIN"}`)
-		}
-		// Reject array elements that smuggle multiple methods through the signed format.
-		for _, method := range input.Methods {
-			if strings.Contains(method, ",") {
-				return response(400, `{"error":"invalid access method"}`)
-			}
+		if !helpers.SupportedAccessMethods(input.Methods) {
+			return response(400, `{"error":"supported methods are RFID, then optional TOTP; PIN is not implemented"}`)
 		}
 		if err := store.SaveAccessPolicy(ctx, door, publicKey, input.Methods, input.IssuedAt); err != nil {
 			if errors.Is(err, doorsync.ErrSyncUnavailable) {

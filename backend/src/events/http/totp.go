@@ -3,14 +3,11 @@ package http
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base32"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +18,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 
 	"secure_door_iot2/backend/src/dynamodb/doorSync"
+	"secure_door_iot2/backend/src/events/helpers"
 )
 
 // Verify the owner signature, save or reuse the secret, then send it to the door.
@@ -123,23 +121,11 @@ func handleTOTPCode(ctx context.Context, request events.LambdaFunctionURLRequest
 		return response(500, `{"error":"invalid stored TOTP secret"}`)
 	}
 
-	// Check the current 30-second step and its neighbors for clock skew.
-	step := time.Now().Unix() / 30
-	for offset := int64(-1); offset <= 1; offset++ {
-		var counter [8]byte
-		binary.BigEndian.PutUint64(counter[:], uint64(step+offset))
-		mac := hmac.New(sha1.New, key)
-		mac.Write(counter[:])
-		sum := mac.Sum(nil)
-		index := sum[len(sum)-1] & 0x0f
-		value := binary.BigEndian.Uint32(sum[index:index+4]) & 0x7fffffff
-		expected := fmt.Sprintf("%06d", value%1000000)
-		if hmac.Equal([]byte(input.Code), []byte(expected)) {
-			if publishConfirmation != nil {
-				return confirmTOTPSetup(ctx, door, publicKey, secret, store, publishConfirmation)
-			}
-			return response(200, `{"valid":true}`)
+	if helpers.ValidTOTP(secret, input.Code) {
+		if publishConfirmation != nil {
+			return confirmTOTPSetup(ctx, door, publicKey, secret, store, publishConfirmation)
 		}
+		return response(200, `{"valid":true}`)
 	}
 	return response(200, `{"valid":false}`)
 }

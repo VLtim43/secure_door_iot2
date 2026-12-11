@@ -37,8 +37,8 @@ typedef struct {
 
 static rmt_symbol_word_t s_ir_symbols[IR_SYMBOL_BUFFER_SIZE];
 
-// Digits have no action yet; recognize them to keep them out of serial logs.
-static bool is_digit_key(uint32_t code) {
+// Map digits without printing authentication input to serial logs.
+static int digit_key(uint32_t code) {
   static const uint32_t digit_codes[] = {
       IR_CODE_0, IR_CODE_1, IR_CODE_2, IR_CODE_3, IR_CODE_4,
       IR_CODE_5, IR_CODE_6, IR_CODE_7, IR_CODE_8, IR_CODE_9,
@@ -46,11 +46,11 @@ static bool is_digit_key(uint32_t code) {
 
   for (size_t i = 0; i < sizeof(digit_codes) / sizeof(digit_codes[0]); i++) {
     if (code == digit_codes[i]) {
-      return true;
+      return (int)i;
     }
   }
 
-  return false;
+  return -1;
 }
 
 // Name non-digit keys for serial diagnostics.
@@ -192,7 +192,9 @@ static void ir_remote_task(void* arg) {
       continue;
     }
 
-    if (is_digit_key(raw_code)) {
+    int digit = digit_key(raw_code);
+    if (digit >= 0) {
+      controller_access_digit((unsigned)digit);
       continue;
     }
 
@@ -202,6 +204,12 @@ static void ir_remote_task(void* arg) {
       controller_show_totp_text();
     } else if (raw_code == IR_CODE_RIGHT) {
       controller_show_totp_qr();
+    } else if (raw_code == IR_CODE_OK) {
+      controller_access_submit();
+    } else if (raw_code == IR_CODE_STAR) {
+      controller_access_erase();
+    } else if (raw_code == IR_CODE_HASH) {
+      controller_access_cancel();
     }
   }
 }

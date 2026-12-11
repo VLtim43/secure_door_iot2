@@ -61,11 +61,12 @@ func handleSync(ctx context.Context, request events.LambdaFunctionURLRequest, th
 		PublicKey string `json:"public_key"`
 	}
 
-	// Sync codes are case-insensitive when entered by the user.
-	input.Code = strings.ToUpper(input.Code)
-
-	// Check the submitted code's format before matching it against the door's sync window.
-	if err := decodeBody(request, &input); err != nil || !helpers.ValidSyncCode(input.Code) {
+	if err := decodeBody(request, &input); err != nil {
+		return response(400, `{"error":"invalid sync code"}`)
+	}
+	// Normalize only after decoding the submitted value.
+	input.Code = strings.ToUpper(strings.TrimSpace(input.Code))
+	if !helpers.ValidSyncCode(input.Code) {
 		return response(400, `{"error":"invalid sync code"}`)
 	}
 

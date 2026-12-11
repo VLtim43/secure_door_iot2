@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Clear cloud records only; reset ESP32 local pairing separately.
 set -euo pipefail
 
 region="${AWS_REGION:-us-east-1}"

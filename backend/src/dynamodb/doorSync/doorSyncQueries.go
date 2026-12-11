@@ -138,6 +138,32 @@ func (queries *Queries) ReadOwnerCredentials(ctx context.Context, door string) (
 	return publicKey.Value, secret.Value, nil
 }
 
+// Read only an enrolled TOTP secret for access checks, never an unconfirmed one.
+func (queries *Queries) ReadConfirmedTOTP(ctx context.Context, door string) (string, string, error) {
+	result, err := queries.awsClient.GetItem(ctx, &awsdynamodb.GetItemInput{
+		TableName:            aws.String(queries.ownersTable),
+		Key:                  map[string]types.AttributeValue{"door": &types.AttributeValueMemberS{Value: door}},
+		ConsistentRead:       aws.Bool(true),
+		ProjectionExpression: aws.String("public_key, totp_secret, totp_confirmed"),
+	})
+	if err != nil {
+		return "", "", err
+	}
+	owner, ok := result.Item["public_key"].(*types.AttributeValueMemberS)
+	if !ok {
+		return "", "", nil
+	}
+	confirmed, ok := result.Item["totp_confirmed"].(*types.AttributeValueMemberBOOL)
+	if !ok || !confirmed.Value {
+		return owner.Value, "", nil
+	}
+	secret, ok := result.Item["totp_secret"].(*types.AttributeValueMemberS)
+	if !ok {
+		return owner.Value, "", nil
+	}
+	return owner.Value, secret.Value, nil
+}
+
 // Keep one secret per owner so retries and concurrent setup requests display the same value.
 func (queries *Queries) SaveTOTPSecret(ctx context.Context, door, publicKey, candidate string) (string, error) {
 	result, err := queries.awsClient.UpdateItem(ctx, &awsdynamodb.UpdateItemInput{

@@ -36,6 +36,11 @@ func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBClient *dy
 		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync, publishMQTTTopic), nil
 	}
 
+	// Scheduled cleanup records final outcomes even when a door disconnects.
+	if eventJSON.EventType == "attempt-expiry" {
+		return nil, dynamoDBClient.Attempts.Expire(ctx, os.Getenv("THING_NAME"))
+	}
+
 	// mqtt iot events
 	if eventJSON.EventType != "mqtt-iot" {
 		return nil, os.ErrInvalid
@@ -56,7 +61,13 @@ func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBClient *dy
 		if err := json.Unmarshal(event, &cardReadEvent); err != nil {
 			return nil, err
 		}
-		return nil, iot.HandleCardRead(ctx, cardReadEvent, dynamoDBClient.RFID.CardAllowed, publishMQTTTopic)
+		return nil, iot.HandleCardRead(ctx, cardReadEvent, os.Getenv("THING_NAME"), dynamoDBClient.RFID.CardAllowed, dynamoDBClient.DoorSync, dynamoDBClient.Attempts, publishMQTTTopic)
+	case "access-response":
+		var response iot.AccessResponseEvent
+		if err := json.Unmarshal(event, &response); err != nil {
+			return nil, err
+		}
+		return nil, iot.HandleAccessResponse(ctx, response, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync, dynamoDBClient.Attempts, publishMQTTTopic)
 	default:
 		return nil, os.ErrInvalid
 	}

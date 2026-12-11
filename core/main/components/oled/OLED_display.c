@@ -94,7 +94,7 @@ static void show_setup_code(const char* title, const char* code,
 }
 
 void oled_display_show_sync_code(const char* code) {
-  show_setup_code("Door setup", code, "2 clicks: cancel", "2 min");
+  show_setup_code("Door setup", code, "1 click: cancel", "2 min");
 }
 
 void oled_display_show_totp_secret(const char* secret) {

@@ -30,9 +30,9 @@ resource "aws_iam_role_policy" "card_read_publish" {
       Effect = "Allow"
       Action = "iot:Publish"
       Resource = [
-        "arn:aws:iot:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/decision",
-        "arn:aws:iot:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/sync-status",
-        "arn:aws:iot:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/totp-setup",
+        "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/decision",
+        "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/sync-status",
+        "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/totp-setup",
       ]
     }]
   })
@@ -69,6 +69,11 @@ resource "aws_iam_role_policy" "door_sync" {
         Action   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:UpdateItem"]
         Resource = aws_dynamodb_table.owners.arn
       },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query"]
+        Resource = aws_dynamodb_table.access_attempts.arn
+      },
     ]
   })
 }
@@ -85,11 +90,12 @@ resource "aws_lambda_function" "card_read" {
 
   environment {
     variables = {
-      IOT_ENDPOINT = data.aws_iot_endpoint.mqtt.endpoint_address
-      THING_NAME   = var.thing_name
-      CARDS_TABLE  = aws_dynamodb_table.allowed_cards.name
-      SYNC_TABLE   = aws_dynamodb_table.door_sync.name
-      OWNERS_TABLE = aws_dynamodb_table.owners.name
+      IOT_ENDPOINT   = data.aws_iot_endpoint.mqtt.endpoint_address
+      THING_NAME     = var.thing_name
+      CARDS_TABLE    = aws_dynamodb_table.allowed_cards.name
+      SYNC_TABLE     = aws_dynamodb_table.door_sync.name
+      OWNERS_TABLE   = aws_dynamodb_table.owners.name
+      ATTEMPTS_TABLE = aws_dynamodb_table.access_attempts.name
     }
   }
 
@@ -138,6 +144,26 @@ resource "aws_lambda_permission" "sync_from_iot" {
   function_name  = aws_lambda_function.card_read.function_name
   principal      = "iot.amazonaws.com"
   source_arn     = aws_iot_topic_rule.door_sync.arn
+  source_account = data.aws_caller_identity.current.account_id
+}
+
+resource "aws_iot_topic_rule" "access_response" {
+  name        = "door_access_response"
+  enabled     = true
+  sql         = "SELECT request_id, step, method, code, action, topic(2) AS thing_name, topic(3) AS mqtt_route, 'mqtt-iot' AS event_type FROM 'doors/${var.thing_name}/access-response'"
+  sql_version = "2016-03-23"
+
+  lambda {
+    function_arn = aws_lambda_function.card_read.arn
+  }
+}
+
+resource "aws_lambda_permission" "access_response_from_iot" {
+  statement_id   = "AllowIoTAccessResponse"
+  action         = "lambda:InvokeFunction"
+  function_name  = aws_lambda_function.card_read.function_name
+  principal      = "iot.amazonaws.com"
+  source_arn     = aws_iot_topic_rule.access_response.arn
   source_account = data.aws_caller_identity.current.account_id
 }
 

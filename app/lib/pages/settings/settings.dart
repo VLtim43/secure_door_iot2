@@ -148,8 +148,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 SwitchListTile(
                   secondary: const Icon(Icons.pin_outlined),
                   title: const Text('Numeric password'),
+                  subtitle: const Text('Not implemented for door access yet'),
                   value: _pin,
-                  onChanged: !_loaded || _busy
+                  onChanged: !_loaded || _busy || (!DebugDemo.enabled && !_pin)
                       ? null
                       : (value) => setState(() {
                           _pin = value;
