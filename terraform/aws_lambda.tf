@@ -33,7 +33,6 @@ resource "aws_iam_role_policy" "card_read_publish" {
         "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/decision",
         "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/sync-status",
         "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/totp-setup",
-        "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/card-cache",
       ]
     }]
   })
@@ -188,25 +187,6 @@ resource "aws_lambda_permission" "totp_confirm_from_iot" {
   source_account = data.aws_caller_identity.current.account_id
 }
 
-resource "aws_iot_topic_rule" "card_cache_request" {
-  name        = "door_card_cache_request"
-  enabled     = true
-  sql         = "SELECT topic(2) AS thing_name, topic(3) AS mqtt_route, 'mqtt-iot' AS event_type FROM 'doors/${var.thing_name}/card-cache-request'"
-  sql_version = "2016-03-23"
-
-  lambda {
-    function_arn = aws_lambda_function.card_read.arn
-  }
-}
-
-resource "aws_lambda_permission" "card_cache_request_from_iot" {
-  statement_id   = "AllowIoTCardCacheRequest"
-  action         = "lambda:InvokeFunction"
-  function_name  = aws_lambda_function.card_read.function_name
-  principal      = "iot.amazonaws.com"
-  source_arn     = aws_iot_topic_rule.card_cache_request.arn
-  source_account = data.aws_caller_identity.current.account_id
-}
 
 resource "aws_iot_topic_rule" "servo_opening" {
   name        = "door_servo_opening"

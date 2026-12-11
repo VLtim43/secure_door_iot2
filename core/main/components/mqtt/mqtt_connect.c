@@ -34,6 +34,7 @@ static int incoming_length;
 static EventGroupHandle_t mqtt_events;
 static esp_mqtt_client_handle_t client;
 static const EventBits_t MQTT_CONNECTED = BIT0;
+static size_t subscription_ack_count;
 
 // Build the shared topic prefix for subscriptions and publishes.
 static bool format_door_topic(char topic[MAX_TOPIC_LENGTH], const char* suffix) {
@@ -112,14 +113,18 @@ static void mqtt_event_handler(void* arg, esp_event_base_t base,
   (void)arg;
   (void)base;
   if (event_id == MQTT_EVENT_CONNECTED) {
-    xEventGroupSetBits(mqtt_events, MQTT_CONNECTED);
-    controller_update_mqtt_connection(true);
+    xEventGroupClearBits(mqtt_events, MQTT_CONNECTED);
+    subscription_ack_count = 0;
     gpio_set_level(MQTT_STATUS_LED_GPIO, 1);
     ESP_LOGI(TAG, "Connected to AWS IoT");
     for (size_t i = 0; i < topic_handler_count; i++) {
       if (esp_mqtt_client_subscribe(client, topic_handlers[i].topic, 1) < 0) {
         ESP_LOGW(TAG, "Subscription failed: %s", topic_handlers[i].topic);
       }
+    }
+    if (topic_handler_count == 0) {
+      xEventGroupSetBits(mqtt_events, MQTT_CONNECTED);
+      controller_update_mqtt_connection(true);
     }
     return;
   }
@@ -141,6 +146,14 @@ static void mqtt_event_handler(void* arg, esp_event_base_t base,
 
   if (event_id == MQTT_EVENT_SUBSCRIBED) {
     ESP_LOGI(TAG, "MQTT subscription acknowledged");
+    if (subscription_ack_count < topic_handler_count) {
+      subscription_ack_count++;
+    }
+    if (subscription_ack_count == topic_handler_count) {
+      xEventGroupSetBits(mqtt_events, MQTT_CONNECTED);
+      controller_update_mqtt_connection(true);
+      ESP_LOGI(TAG, "MQTT ready; all subscriptions active");
+    }
   }
 }
 

@@ -191,8 +191,9 @@ rfid_access_result_t rfid_access_digit(unsigned digit) {
 }
 
 void rfid_access_erase(void) {
-  if (request.pending && !request.waiting && request.digits) {
-    request.code[--request.digits] = '\0';
+  if (request.pending && !request.waiting) {
+    request.digits = 0;
+    memset(request.code, 0, sizeof(request.code));
   }
 }
 
@@ -226,6 +227,6 @@ void rfid_access_prompt(char* output, size_t size) {
   masked[CODE_LENGTH] = '\0';
   int seconds = (int)((request.deadline_us - esp_timer_get_time() + 999999) / 1000000);
   if (seconds < 0) seconds = 0;
-  snprintf(output, size, "Method %d/%d\nEnter %s\n%s\n%d s\n6th digit sends\n*: erase #:cancel",
+  snprintf(output, size, "Method %d/%d\nEnter %s\n%s\n%d s\n6th digit sends\n*: clear #:cancel",
            request.step, request.total, request.method, masked, seconds);
 }

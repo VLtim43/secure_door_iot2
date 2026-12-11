@@ -443,7 +443,7 @@ static void show_totp_code_prompt(const char* title) {
   }
   masked[6] = '\0';
   char text[80];
-  snprintf(text, sizeof(text), "%s\n%s\n6th digit sends\n*:clear #:cancel",
+  snprintf(text, sizeof(text), "%s\n%s\n6th digit sends\n*: clear #:cancel",
            title, masked);
   oled_display_show_text(text);
 }
