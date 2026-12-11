@@ -38,6 +38,7 @@ sequenceDiagram
     participant App as Flutter App
     participant Backend
     Note over ESP: One click starts sync and shows a code
+    ESP-->>App: Shows code; user enters it
     ESP->>Backend: MQTT sync code
     App->>Backend: HTTPS code + public key
     Backend-->>ESP: MQTT accepted
