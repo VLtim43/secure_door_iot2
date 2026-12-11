@@ -31,7 +31,7 @@ typedef struct {
   unsigned click_count;
 } button_gesture_t;
 
-// A short release counts clicks; three clicks clear local sync state.
+// A short release counts clicks; completed sequence selects the action.
 static void handle_button_edge(button_gesture_t* gesture, bool pressed,
                                int64_t now) {
   if (pressed) {
@@ -84,6 +84,9 @@ static void debug_button_task(void* arg) {
       } else if (gesture.click_count == 2) {
         ESP_LOGI(TAG, "Button double click");
         controller_request_debug_open();
+      } else if (gesture.click_count == 3) {
+        ESP_LOGI(TAG, "Button triple click");
+        controller_clear_sync_status();
       }
       gesture.click_count = 0;
       gesture.click_deadline_us = 0;

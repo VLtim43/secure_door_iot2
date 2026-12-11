@@ -38,12 +38,30 @@ static int reset_door_sync(int argc, char** argv) {
   return 0;
 }
 
+// Clear only the local approved-card cache; keep pairing and cloud records.
+static int clear_cache(int argc, char** argv) {
+  (void)argc;
+  (void)argv;
+  controller_clear_offline_cache();
+  puts("RFID cache clear queued. Pairing and cloud records are unchanged.");
+  return 0;
+}
+
 // Use the same controller event as the physical single-click gesture.
 static int toggle_sync(int argc, char** argv) {
   (void)argc;
   (void)argv;
   controller_request_sync_toggle();
   puts("Pairing toggle queued.");
+  return 0;
+}
+
+// Disconnect Wi-Fi temporarily so offline RFID behavior can be tested.
+static int wifi_offline(int argc, char** argv) {
+  (void)argc;
+  (void)argv;
+  wifi_clock_simulate_offline();
+  puts("Wi-Fi disabled for 30 seconds.");
   return 0;
 }
 
@@ -65,14 +83,26 @@ void serial_console_start(void) {
       .help = "Start/cancel pairing (same as single-click)",
       .func = toggle_sync,
   };
+  const esp_console_cmd_t cache = {
+      .command = "clear_cache",
+      .help = "Clear local RFID cache only",
+      .func = clear_cache,
+  };
   const esp_console_cmd_t wifi = {
       .command = "wifi_set",
       .help = "Save Wi-Fi credentials and restart",
       .hint = " \"SSID\" [\"password\"]",
       .func = set_wifi,
   };
+  const esp_console_cmd_t offline = {
+      .command = "wifi_offline",
+      .help = "Disconnect Wi-Fi for 30 seconds",
+      .func = wifi_offline,
+  };
   ESP_ERROR_CHECK(esp_console_cmd_register(&reset));
   ESP_ERROR_CHECK(esp_console_cmd_register(&sync));
+  ESP_ERROR_CHECK(esp_console_cmd_register(&cache));
   ESP_ERROR_CHECK(esp_console_cmd_register(&wifi));
+  ESP_ERROR_CHECK(esp_console_cmd_register(&offline));
   ESP_ERROR_CHECK(esp_console_start_repl(repl));
 }

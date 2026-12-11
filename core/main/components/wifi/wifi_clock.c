@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "controller/controller.h"
 #include "freertos/FreeRTOS.h"
@@ -16,8 +17,13 @@
 
 static const char* TAG = "wifi_clock";
 static EventGroupHandle_t wifi_events;
+static esp_timer_handle_t offline_timer;
+static int64_t offline_until_us;
 static const EventBits_t WIFI_CONNECTED = BIT0;
-enum { NETWORK_WAIT_MS = 10000 };
+enum {
+  NETWORK_WAIT_MS = 10000,
+  OFFLINE_SIMULATION_SECONDS = 30,
+};
 
 typedef struct {
   uint8_t ssid[32];
@@ -88,17 +94,42 @@ static void on_wifi_event(void* arg, esp_event_base_t base, int32_t event_id,
     case WIFI_EVENT_STA_START:
       xEventGroupClearBits(wifi_events, WIFI_CONNECTED);
       controller_update_wifi_connection(false);
-      esp_wifi_connect();
+      if (esp_timer_get_time() >= offline_until_us) {
+        esp_wifi_connect();
+      }
       break;
     case WIFI_EVENT_STA_DISCONNECTED: {
       xEventGroupClearBits(wifi_events, WIFI_CONNECTED);
       const wifi_event_sta_disconnected_t* disconnected = data;
       ESP_LOGW(TAG, "WiFi disconnected (reason %d)", disconnected->reason);
       controller_show_network_status("WiFi offline");
-      esp_wifi_connect();
+      if (esp_timer_get_time() >= offline_until_us) {
+        esp_wifi_connect();
+      }
       break;
     }
   }
+}
+
+static void finish_offline_simulation(void* arg) {
+  (void)arg;
+  offline_until_us = 0;
+  esp_wifi_connect();
+  controller_show_network_status("WiFi reconnecting");
+}
+
+// Drop Wi-Fi without changing credentials, then reconnect after 30 seconds.
+void wifi_clock_simulate_offline(void) {
+  if (!offline_timer) {
+    return;
+  }
+  offline_until_us = esp_timer_get_time() +
+                     (int64_t)OFFLINE_SIMULATION_SECONDS * 1000000;
+  esp_timer_stop(offline_timer);
+  ESP_ERROR_CHECK(esp_timer_start_once(
+      offline_timer, (uint64_t)OFFLINE_SIMULATION_SECONDS * 1000000));
+  ESP_ERROR_CHECK(esp_wifi_disconnect());
+  controller_show_network_status("WiFi test off");
 }
 
 // Set up the station and start asynchronous connection attempts.
@@ -116,6 +147,11 @@ void wifi_clock_start(void) {
                                              on_wifi_event, NULL));
   ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
                                              on_wifi_event, NULL));
+  const esp_timer_create_args_t timer_args = {
+      .callback = finish_offline_simulation,
+      .name = "wifi_offline",
+  };
+  ESP_ERROR_CHECK(esp_timer_create(&timer_args, &offline_timer));
 
   wifi_config_t wifi_config = {0};
   load_wifi_credentials(&wifi_config.sta);

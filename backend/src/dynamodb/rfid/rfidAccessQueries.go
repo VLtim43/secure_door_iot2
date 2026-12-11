@@ -34,3 +34,33 @@ func (queries *Queries) CardAllowed(ctx context.Context, uid string) (bool, erro
 	status, ok := result.Item["status"].(*types.AttributeValueMemberS)
 	return ok && status.Value == "active", nil
 }
+
+// ActiveCards returns complete snapshot data for the door's offline cache.
+func (queries *Queries) ActiveCards(ctx context.Context) ([]string, error) {
+	cards := make([]string, 0)
+	var startKey map[string]types.AttributeValue
+	for {
+		result, err := queries.awsClient.Scan(ctx, &awsdynamodb.ScanInput{
+			TableName:            aws.String(queries.cardsTable),
+			ProjectionExpression: aws.String("RFID_UID, #status"),
+			ExpressionAttributeNames: map[string]string{
+				"#status": "status",
+			},
+			ExclusiveStartKey: startKey,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range result.Items {
+			uid, uidOK := item["RFID_UID"].(*types.AttributeValueMemberS)
+			status, statusOK := item["status"].(*types.AttributeValueMemberS)
+			if uidOK && statusOK && status.Value == "active" {
+				cards = append(cards, uid.Value)
+			}
+		}
+		if len(result.LastEvaluatedKey) == 0 {
+			return cards, nil
+		}
+		startKey = result.LastEvaluatedKey
+	}
+}

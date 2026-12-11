@@ -138,6 +138,35 @@ func (queries *Queries) ReadOwnerCredentials(ctx context.Context, door string) (
 	return publicKey.Value, secret.Value, nil
 }
 
+// Delete owner and sync window together, only for the current owner.
+func (queries *Queries) DeletePairing(ctx context.Context, door, publicKey string) error {
+	_, err := queries.awsClient.TransactWriteItems(ctx, &awsdynamodb.TransactWriteItemsInput{
+		TransactItems: []types.TransactWriteItem{
+			{Delete: &types.Delete{
+				TableName:           aws.String(queries.ownersTable),
+				Key:                 map[string]types.AttributeValue{"door": &types.AttributeValueMemberS{Value: door}},
+				ConditionExpression: aws.String("public_key = :owner"),
+				ExpressionAttributeValues: map[string]types.AttributeValue{
+					":owner": &types.AttributeValueMemberS{Value: publicKey},
+				},
+			}},
+			{Delete: &types.Delete{
+				TableName: aws.String(queries.syncTable),
+				Key:       map[string]types.AttributeValue{"door": &types.AttributeValueMemberS{Value: door}},
+			}},
+		},
+	})
+	var cancelled *types.TransactionCanceledException
+	if errors.As(err, &cancelled) {
+		for _, reason := range cancelled.CancellationReasons {
+			if aws.ToString(reason.Code) == "ConditionalCheckFailed" {
+				return ErrSyncUnavailable
+			}
+		}
+	}
+	return err
+}
+
 // Read only an enrolled TOTP secret for access checks, never an unconfirmed one.
 func (queries *Queries) ReadConfirmedTOTP(ctx context.Context, door string) (string, string, error) {
 	result, err := queries.awsClient.GetItem(ctx, &awsdynamodb.GetItemInput{

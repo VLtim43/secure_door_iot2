@@ -85,21 +85,35 @@ class _TotpPageState extends State<TotpPage> {
       );
       if (secret == null || !mounted) return;
       final hmac = _decodeSecret(secret);
+      _startTimer(hmac);
       if (DebugDemo.enabled) {
         DebugDemo.secret = secret;
       } else {
         _pendingSecret = secret;
+        setState(() => _setupPending = true);
         await DoorApi.totpReady(widget.doorId);
-        if (mounted) {
-          setState(() => _setupPending = true);
-          _startSetupPolling();
-        }
+        if (mounted) _startSetupPolling();
       }
-      if (mounted) _startTimer(hmac);
     } on StateError catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      _timer?.cancel();
+      if (mounted) {
+        setState(() {
+          _error = error.message;
+          _setupPending = false;
+          _pendingSecret = null;
+          _hmac = null;
+        });
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not complete TOTP setup.');
+      _timer?.cancel();
+      if (mounted) {
+        setState(() {
+          _error = 'Could not complete TOTP setup.';
+          _setupPending = false;
+          _pendingSecret = null;
+          _hmac = null;
+        });
+      }
     } finally {
       if (mounted) setState(() => _requesting = false);
     }

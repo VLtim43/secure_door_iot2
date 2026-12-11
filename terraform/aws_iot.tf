@@ -37,59 +37,36 @@ resource "aws_iot_policy" "door" {
         }
       },
       {
-        Effect   = "Allow"
-        Action   = "iot:Publish"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/card-read"
+        Effect = "Allow"
+        Action = "iot:Publish"
+        Resource = [
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/card-read",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/access-response",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/totp-confirm",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/card-cache-request",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/servo-opening",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/sync",
+        ]
       },
       {
-        Effect   = "Allow"
-        Action   = "iot:Publish"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/access-response"
+        Effect = "Allow"
+        Action = "iot:Subscribe"
+        Resource = [
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topicfilter/doors/${var.thing_name}/decision",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topicfilter/doors/${var.thing_name}/sync-status",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topicfilter/doors/${var.thing_name}/totp-setup",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topicfilter/doors/${var.thing_name}/card-cache",
+        ]
       },
       {
-        Effect   = "Allow"
-        Action   = "iot:Publish"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/totp-confirm"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Publish"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/servo-opening"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Publish"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/sync"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Subscribe"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topicfilter/doors/${var.thing_name}/decision"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Receive"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/decision"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Subscribe"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topicfilter/doors/${var.thing_name}/sync-status"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Receive"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/sync-status"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Subscribe"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topicfilter/doors/${var.thing_name}/totp-setup"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Receive"
-        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/totp-setup"
+        Effect = "Allow"
+        Action = "iot:Receive"
+        Resource = [
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/decision",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/sync-status",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/totp-setup",
+          "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/card-cache",
+        ]
       }
     ]
   })

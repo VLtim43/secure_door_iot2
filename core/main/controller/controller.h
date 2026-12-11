@@ -13,8 +13,11 @@ void controller_access_cancel(void);
 void controller_request_sync_toggle(void);
 // Queue a local debug open without starting an access attempt.
 void controller_request_debug_open(void);
+// Queue a 30-second Wi-Fi disconnect for offline testing.
+void controller_request_wifi_simulation(void);
 // Queue a three-click request to clear local sync state.
 void controller_clear_sync_status(void);
+void controller_clear_offline_cache(void);
 // Queue a card-presented event from the RFID reader.
 void controller_card_presented(const char* uid);
 // Queue a card-removed event from the RFID reader.

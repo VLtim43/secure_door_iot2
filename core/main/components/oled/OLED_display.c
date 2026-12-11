@@ -12,9 +12,11 @@ static ssd1306_handle_t s_display_handle;
 static bool s_wifi_connected;
 static bool s_mqtt_connected;
 static bool s_paired;
+static bool s_cache_ready;
 static bool s_qrcode_visible;
 
 enum {
+  OLED_CACHE_ICON_X = 96,
   OLED_PAIRING_ICON_X = 104,
   OLED_AWS_ICON_X = 112,
   OLED_WIFI_ICON_X = 120,
@@ -28,12 +30,17 @@ static const uint8_t AWS_ICON_8X8[] = {0x7e, 0x09, 0x09, 0x09,
                                         0x7e, 0x00, 0x00, 0x00};
 static const uint8_t PAIRING_ICON_8X8[] = {0x7f, 0x09, 0x09, 0x09,
                                             0x06, 0x00, 0x00, 0x00};
+static const uint8_t CACHE_ICON_8X8[] = {0x3e, 0x41, 0x41, 0x41,
+                                          0x41, 0x41, 0x22, 0x00};
 
 // Draw pairing status beside the Wi-Fi and AWS icons without using a text row.
 static void oled_display_draw_header(void) {
   const uint8_t* wifi_icon = s_wifi_connected ? WIFI_ICON_8X8 : BLANK_ICON_8X8;
   const uint8_t* aws_icon = s_mqtt_connected ? AWS_ICON_8X8 : BLANK_ICON_8X8;
   const uint8_t* pairing_icon = s_paired ? PAIRING_ICON_8X8 : BLANK_ICON_8X8;
+  const uint8_t* cache_icon = s_cache_ready ? CACHE_ICON_8X8 : BLANK_ICON_8X8;
+  ESP_ERROR_CHECK(ssd1306_display_image(s_display_handle, 0,
+                                        OLED_CACHE_ICON_X, cache_icon, 8));
   ESP_ERROR_CHECK(ssd1306_display_image(s_display_handle, 0,
                                         OLED_PAIRING_ICON_X, pairing_icon, 8));
   ESP_ERROR_CHECK(ssd1306_display_image(s_display_handle, 0,
@@ -59,6 +66,16 @@ void oled_display_set_mqtt_connected(bool connected) {
 // Cache the controller's pairing state for the next screen redraw.
 void oled_display_set_paired(bool paired) {
   s_paired = paired;
+  if (s_display_handle && !s_qrcode_visible) {
+    oled_display_draw_header();
+  }
+}
+
+void oled_display_set_cache_ready(bool ready) {
+  s_cache_ready = ready;
+  if (s_display_handle && !s_qrcode_visible) {
+    oled_display_draw_header();
+  }
 }
 
 // Render up to seven rows of normal text below the status header.

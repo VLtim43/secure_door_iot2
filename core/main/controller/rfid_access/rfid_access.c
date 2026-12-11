@@ -108,7 +108,9 @@ rfid_access_result_t rfid_access_check_timeout(void) {
 // Accept each next step once; duplicate prompts cannot restart its timer or input.
 rfid_access_result_t rfid_access_handle_decision(
     const char* payload, size_t length,
-    char granted_id[RFID_ACCESS_REQUEST_ID_SIZE]) {
+    char granted_id[RFID_ACCESS_REQUEST_ID_SIZE],
+    char approved_uid[RFID_ACCESS_UID_SIZE]) {
+  approved_uid[0] = '\0';
   rfid_access_result_t timeout = rfid_access_check_timeout();
   if (timeout != RFID_ACCESS_NONE || !request.pending) return timeout;
   cJSON* message = cJSON_ParseWithLength(payload, length);
@@ -143,6 +145,9 @@ rfid_access_result_t rfid_access_handle_decision(
       (!request.total || request.total == total->valueint)) {
     result = RFID_ACCESS_GRANTED;
     memcpy(granted_id, request.request_id, sizeof(request.request_id));
+    if (request.step == 1 && total->valueint == 1) {
+      strlcpy(approved_uid, request.uid, RFID_ACCESS_UID_SIZE);
+    }
     clear_request();
   } else if (strcmp(decision, "next") == 0 && request.waiting &&
              step->valueint == request.step + 1 &&
@@ -172,10 +177,17 @@ done:
 }
 
 // Collect bounded input only while the backend-requested method is active.
-void rfid_access_digit(unsigned digit) {
-  if (!request.pending || request.waiting || digit > 9 || request.digits >= CODE_LENGTH) return;
+rfid_access_result_t rfid_access_digit(unsigned digit) {
+  if (!request.pending || request.waiting || digit > 9 ||
+      request.digits >= CODE_LENGTH) {
+    return RFID_ACCESS_NONE;
+  }
   request.code[request.digits++] = '0' + digit;
   request.code[request.digits] = '\0';
+  if (request.digits == CODE_LENGTH) {
+    return rfid_access_submit();
+  }
+  return RFID_ACCESS_NONE;
 }
 
 void rfid_access_erase(void) {
@@ -214,6 +226,6 @@ void rfid_access_prompt(char* output, size_t size) {
   masked[CODE_LENGTH] = '\0';
   int seconds = (int)((request.deadline_us - esp_timer_get_time() + 999999) / 1000000);
   if (seconds < 0) seconds = 0;
-  snprintf(output, size, "Method %d/%d\nEnter %s\n%s\n%d s\nOK: submit\n*: erase #:cancel",
+  snprintf(output, size, "Method %d/%d\nEnter %s\n%s\n%d s\n6th digit sends\n*: erase #:cancel",
            request.step, request.total, request.method, masked, seconds);
 }

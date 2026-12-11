@@ -33,6 +33,7 @@ resource "aws_iam_role_policy" "card_read_publish" {
         "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/decision",
         "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/sync-status",
         "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/totp-setup",
+        "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/card-cache",
       ]
     }]
   })
@@ -46,7 +47,7 @@ resource "aws_iam_role_policy" "card_read_lookup" {
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
-      Action   = "dynamodb:GetItem"
+      Action   = ["dynamodb:GetItem", "dynamodb:Scan"]
       Resource = aws_dynamodb_table.allowed_cards.arn
     }]
   })
@@ -61,12 +62,12 @@ resource "aws_iam_role_policy" "door_sync" {
     Statement = [
       {
         Effect   = "Allow"
-        Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem"]
+        Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]
         Resource = aws_dynamodb_table.door_sync.arn
       },
       {
         Effect   = "Allow"
-        Action   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:UpdateItem"]
+        Action   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]
         Resource = aws_dynamodb_table.owners.arn
       },
       {
@@ -184,6 +185,26 @@ resource "aws_lambda_permission" "totp_confirm_from_iot" {
   function_name  = aws_lambda_function.card_read.function_name
   principal      = "iot.amazonaws.com"
   source_arn     = aws_iot_topic_rule.totp_confirm.arn
+  source_account = data.aws_caller_identity.current.account_id
+}
+
+resource "aws_iot_topic_rule" "card_cache_request" {
+  name        = "door_card_cache_request"
+  enabled     = true
+  sql         = "SELECT topic(2) AS thing_name, topic(3) AS mqtt_route, 'mqtt-iot' AS event_type FROM 'doors/${var.thing_name}/card-cache-request'"
+  sql_version = "2016-03-23"
+
+  lambda {
+    function_arn = aws_lambda_function.card_read.arn
+  }
+}
+
+resource "aws_lambda_permission" "card_cache_request_from_iot" {
+  statement_id   = "AllowIoTCardCacheRequest"
+  action         = "lambda:InvokeFunction"
+  function_name  = aws_lambda_function.card_read.function_name
+  principal      = "iot.amazonaws.com"
+  source_arn     = aws_iot_topic_rule.card_cache_request.arn
   source_account = data.aws_caller_identity.current.account_id
 }
 

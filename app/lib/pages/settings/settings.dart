@@ -5,9 +5,10 @@ import '../../debug_demo.dart';
 import '../home/totp_enrollment.dart';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, this.doorId});
+  const SettingsPage({super.key, this.doorId, this.onDeletePairing});
 
   final String? doorId;
+  final VoidCallback? onDeletePairing;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -193,6 +194,15 @@ class _SettingsPageState extends State<SettingsPage> {
             if (_message != null) ...[
               const SizedBox(height: 12),
               Text(_message!, textAlign: TextAlign.center),
+            ],
+            if (widget.onDeletePairing != null) ...[
+              const SizedBox(height: 32),
+              const Divider(),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: _busy ? null : widget.onDeletePairing,
+                child: const Text('Delete pairing'),
+              ),
             ],
           ],
         ),

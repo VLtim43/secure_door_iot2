@@ -31,6 +31,23 @@ class DoorApi {
     return storage.read(key: _doorIdKey);
   }
 
+  // Delete cloud ownership; a false return means the door missed its reset notice.
+  static Future<bool> deletePairing(String doorId) async {
+    final issuedAt = DateTime.now().millisecondsSinceEpoch;
+    final result = await _post('/sync/delete', {
+      'issued_at': issuedAt,
+      'signature': await _sign('sync/delete\n$doorId\n$issuedAt'),
+    }, expectedStatus: 200);
+    return result['door_notified'] == true;
+  }
+
+  // Remove phone's owner key, paired door ID and offline TOTP secret.
+  static Future<void> forgetPairing(String doorId) async {
+    await storage.delete(key: 'totp_secret_$doorId');
+    await storage.delete(key: _doorIdKey);
+    await storage.delete(key: _privateKey);
+  }
+
   // Keep the key before sending it so a retry uses the same owner identity.
   static Future<String> pair(String code) async {
     final savedKey = await storage.read(key: _privateKey);

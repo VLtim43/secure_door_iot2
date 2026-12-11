@@ -60,6 +60,12 @@ type TOTPConfirmEvent struct {
 	MQTTRoute string `json:"mqtt_route"`
 }
 
+type CardCacheRequestEvent struct {
+	ThingName string `json:"thing_name"`
+	EventType string `json:"event_type"`
+	MQTTRoute string `json:"mqtt_route"`
+}
+
 type AccessDecision struct {
 	UID       string `json:"uid"`
 	RequestID string `json:"request_id"`
@@ -93,6 +99,33 @@ type TOTPSetupStore interface {
 	ReadOwnerCredentials(context.Context, string) (string, string, error)
 	ReadConfirmedTOTP(context.Context, string) (string, string, error)
 	ConfirmTOTPSecret(context.Context, string, string, string) error
+}
+
+// Return all active cards when a door requests an offline cache refresh.
+func HandleCardCacheRequest(ctx context.Context, event CardCacheRequestEvent, expectedDoor string, owner TOTPSetupStore, activeCards func(context.Context) ([]string, error), publish func(context.Context, string, []byte) error) error {
+	if event.EventType != "mqtt-iot" || event.MQTTRoute != "card-cache-request" ||
+		event.ThingName != expectedDoor {
+		return fmt.Errorf("invalid card cache request")
+	}
+	publicKey, _, err := owner.ReadOwnerCredentials(ctx, expectedDoor)
+	if err != nil {
+		return err
+	}
+	if publicKey == "" {
+		return publish(ctx, fmt.Sprintf("doors/%s/sync-status", expectedDoor), []byte(`{"status":"reset"}`))
+	}
+	cards, err := activeCards(ctx)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(struct {
+		Version int64    `json:"version"`
+		Cards   []string `json:"cards"`
+	}{Version: time.Now().Unix(), Cards: cards})
+	if err != nil {
+		return err
+	}
+	return publish(ctx, fmt.Sprintf("doors/%s/card-cache", expectedDoor), payload)
 }
 
 // Confirm the first TOTP code entered on the door.

@@ -74,6 +74,12 @@ func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBClient *dy
 			return nil, err
 		}
 		return nil, iot.HandleTOTPConfirm(ctx, confirmation, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync, publishMQTTTopic)
+	case "card-cache-request":
+		var cacheRequest iot.CardCacheRequestEvent
+		if err := json.Unmarshal(event, &cacheRequest); err != nil {
+			return nil, err
+		}
+		return nil, iot.HandleCardCacheRequest(ctx, cacheRequest, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync, dynamoDBClient.RFID.ActiveCards, publishMQTTTopic)
 	case "servo-opening":
 		var opening iot.ServoOpeningEvent
 		if err := json.Unmarshal(event, &opening); err != nil {

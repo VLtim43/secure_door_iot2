@@ -23,6 +23,7 @@ import (
 type DoorSyncStore interface {
 	// AcceptSyncFromHTTP verifies the pending window and saves the owner key in one transaction.
 	AcceptSyncFromHTTP(ctx context.Context, door, code, publicKey string) error
+	DeletePairing(ctx context.Context, door, publicKey string) error
 	ReadOwnerCredentials(ctx context.Context, door string) (publicKey, secret string, err error)
 	SaveTOTPSecret(ctx context.Context, door, publicKey, candidate string) (string, error)
 	ConfirmTOTPSecret(ctx context.Context, door, publicKey, secret string) error
@@ -40,6 +41,8 @@ func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest,
 	switch request.RawPath {
 	case "/sync/accept":
 		return handleSync(ctx, request, thingName, doorSyncQueries, publish)
+	case "/sync/delete":
+		return handleDeletePairing(ctx, request, thingName, doorSyncQueries, publish)
 	case "/totp/setup":
 		return handleTOTPSetup(ctx, request, thingName, doorSyncQueries, publish)
 	case "/totp/ready":
