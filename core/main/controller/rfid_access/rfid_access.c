@@ -12,7 +12,6 @@
 
 enum {
   CARD_UID_MAX_LENGTH = 64,
-  REQUEST_ID_LENGTH = 16,
   RESPONSE_TIMEOUT_US = 15000000,
   STEP_SECONDS = 30,
   ATTEMPT_SECONDS = 120,
@@ -25,7 +24,7 @@ static struct {
   bool pending;
   bool waiting;
   char uid[CARD_UID_MAX_LENGTH];
-  char request_id[REQUEST_ID_LENGTH + 1];
+  char request_id[RFID_ACCESS_REQUEST_ID_SIZE];
   char method[16];
   char code[CODE_LENGTH + 1];
   unsigned digits;
@@ -107,7 +106,9 @@ rfid_access_result_t rfid_access_check_timeout(void) {
 }
 
 // Accept each next step once; duplicate prompts cannot restart its timer or input.
-rfid_access_result_t rfid_access_handle_decision(const char* payload, size_t length) {
+rfid_access_result_t rfid_access_handle_decision(
+    const char* payload, size_t length,
+    char granted_id[RFID_ACCESS_REQUEST_ID_SIZE]) {
   rfid_access_result_t timeout = rfid_access_check_timeout();
   if (timeout != RFID_ACCESS_NONE || !request.pending) return timeout;
   cJSON* message = cJSON_ParseWithLength(payload, length);
@@ -141,6 +142,7 @@ rfid_access_result_t rfid_access_handle_decision(const char* payload, size_t len
       step->valueint == request.step && step->valueint == total->valueint &&
       (!request.total || request.total == total->valueint)) {
     result = RFID_ACCESS_GRANTED;
+    memcpy(granted_id, request.request_id, sizeof(request.request_id));
     clear_request();
   } else if (strcmp(decision, "next") == 0 && request.waiting &&
              step->valueint == request.step + 1 &&

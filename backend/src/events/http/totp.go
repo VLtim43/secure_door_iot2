@@ -77,6 +77,111 @@ func handleTOTPSetup(ctx context.Context, request events.LambdaFunctionURLReques
 	return response(202, `{"status":"queued"}`)
 }
 
+// Tell the door that the app scanned the secret and the first code is ready.
+func handleTOTPReady(ctx context.Context, request events.LambdaFunctionURLRequest, door string, store DoorSyncStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
+	publicKey, _, failure := readSignedTOTPRequest(ctx, request, door, store, "totp/ready")
+	if failure != nil {
+		return *failure
+	}
+	_ = publicKey
+	if err := publish(ctx, fmt.Sprintf("doors/%s/totp-setup", door), []byte(`{"status":"code_required"}`)); err != nil {
+		return response(502, `{"error":"could not notify door"}`)
+	}
+	return response(200, `{"status":"code_required"}`)
+}
+
+// Report whether the backend has confirmed the first code.
+func handleTOTPStatus(ctx context.Context, request events.LambdaFunctionURLRequest, door string, store DoorSyncStore) events.LambdaFunctionURLResponse {
+	publicKey, secret, failure := readSignedTOTPRequest(ctx, request, door, store, "totp/status")
+	if failure != nil {
+		return *failure
+	}
+	owner, confirmedSecret, err := store.ReadConfirmedTOTP(ctx, door)
+	if err != nil {
+		return response(500, `{"error":"could not read TOTP status"}`)
+	}
+	confirmed := owner == publicKey && secret != "" && confirmedSecret == secret
+	if owner == "" {
+		confirmed = false
+	}
+	if confirmed {
+		return response(200, `{"confirmed":true}`)
+	}
+	return response(200, `{"confirmed":false}`)
+}
+
+// Validate owner signature for a TOTP control request.
+func readSignedTOTPRequest(ctx context.Context, request events.LambdaFunctionURLRequest, door string, store DoorSyncStore, action string) (string, string, *events.LambdaFunctionURLResponse) {
+	var input struct {
+		IssuedAt  int64  `json:"issued_at"`
+		Signature string `json:"signature"`
+	}
+	if err := decodeBody(request, &input); err != nil {
+		result := response(400, `{"error":"invalid request"}`)
+		return "", "", &result
+	}
+	now := time.Now().UnixMilli()
+	if input.IssuedAt < now-60000 || input.IssuedAt > now+5000 {
+		result := response(401, `{"error":"expired TOTP request"}`)
+		return "", "", &result
+	}
+	publicKey, secret, err := store.ReadOwnerCredentials(ctx, door)
+	if err != nil {
+		result := response(500, `{"error":"could not read door owner"}`)
+		return "", "", &result
+	}
+	if publicKey == "" {
+		result := response(409, `{"error":"door not synced"}`)
+		return "", "", &result
+	}
+	message := fmt.Sprintf("%s\n%s\n%d", action, door, input.IssuedAt)
+	if !validOwnerSignature(publicKey, input.Signature, message) {
+		result := response(401, `{"error":"invalid owner signature"}`)
+		return "", "", &result
+	}
+	return publicKey, secret, nil
+}
+
+// Remove the TOTP secret and return access policy to RFID-only access.
+func handleTOTPRevoke(ctx context.Context, request events.LambdaFunctionURLRequest, door string, store DoorSyncStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
+	var input struct {
+		IssuedAt  int64  `json:"issued_at"`
+		Signature string `json:"signature"`
+	}
+	if err := decodeBody(request, &input); err != nil {
+		return response(400, `{"error":"invalid request"}`)
+	}
+	now := time.Now().UnixMilli()
+	if input.IssuedAt < now-60000 || input.IssuedAt > now+5000 {
+		return response(401, `{"error":"expired revoke request"}`)
+	}
+
+	publicKey, _, err := store.ReadOwnerCredentials(ctx, door)
+	if err != nil {
+		log.Printf("read TOTP owner for revoke: %v", err)
+		return response(500, `{"error":"could not read door owner"}`)
+	}
+	if publicKey == "" {
+		return response(409, `{"error":"door not synced"}`)
+	}
+	message := fmt.Sprintf("totp/revoke\n%s\n%d", door, input.IssuedAt)
+	if !validOwnerSignature(publicKey, input.Signature, message) {
+		return response(401, `{"error":"invalid owner signature"}`)
+	}
+	if err := store.RevokeTOTP(ctx, door, publicKey, input.IssuedAt); err != nil {
+		if errors.Is(err, doorsync.ErrSyncUnavailable) {
+			return response(409, `{"error":"door owner changed"}`)
+		}
+		log.Printf("revoke TOTP: %v", err)
+		return response(500, `{"error":"could not revoke TOTP"}`)
+	}
+	if err := publish(ctx, fmt.Sprintf("doors/%s/totp-setup", door), []byte(`{"status":"revoked"}`)); err != nil {
+		log.Printf("publish TOTP revoke: %v", err)
+		return response(502, `{"error":"TOTP revoked but door was not notified"}`)
+	}
+	return response(200, `{"status":"revoked"}`)
+}
+
 // Check an ASN.1 ECDSA signature against the paired owner's public key.
 func validOwnerSignature(publicKey, signature, message string) bool {
 	keyDER, err := base64.StdEncoding.DecodeString(publicKey)

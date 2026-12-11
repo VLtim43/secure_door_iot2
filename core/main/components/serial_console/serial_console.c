@@ -2,9 +2,32 @@
 
 #include <stdio.h>
 
+#include "components/wifi/wifi_clock.h"
 #include "controller/controller.h"
 #include "esp_console.h"
 #include "esp_err.h"
+#include "esp_system.h"
+
+// Store station credentials and reboot so Wi-Fi, time sync, and MQTT reconnect.
+static int set_wifi(int argc, char** argv) {
+  if (argc < 2 || argc > 3) {
+    puts("Usage: wifi_set \"SSID\" [\"password\"]");
+    return ESP_ERR_INVALID_ARG;
+  }
+  esp_err_t err = wifi_clock_save_credentials(argv[1], argc == 3 ? argv[2] : "");
+  if (err == ESP_ERR_INVALID_ARG) {
+    puts("Use a 1-32 byte SSID and an 8-63 byte password or a 64-digit hex key.");
+    return err;
+  }
+  if (err != ESP_OK) {
+    printf("Could not save Wi-Fi credentials: %s\n", esp_err_to_name(err));
+    return err;
+  }
+  puts("Wi-Fi credentials saved. Restarting.");
+  fflush(stdout);
+  esp_restart();
+  return 0;
+}
 
 // Use the same controller event as the physical triple-click gesture.
 static int reset_door_sync(int argc, char** argv) {
@@ -42,7 +65,14 @@ void serial_console_start(void) {
       .help = "Start/cancel pairing (same as single-click)",
       .func = toggle_sync,
   };
+  const esp_console_cmd_t wifi = {
+      .command = "wifi_set",
+      .help = "Save Wi-Fi credentials and restart",
+      .hint = " \"SSID\" [\"password\"]",
+      .func = set_wifi,
+  };
   ESP_ERROR_CHECK(esp_console_cmd_register(&reset));
   ESP_ERROR_CHECK(esp_console_cmd_register(&sync));
+  ESP_ERROR_CHECK(esp_console_cmd_register(&wifi));
   ESP_ERROR_CHECK(esp_console_start_repl(repl));
 }

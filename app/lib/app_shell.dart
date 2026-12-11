@@ -63,7 +63,10 @@ class _AppShellState extends State<AppShell> {
     final pages = paired
         ? <Widget>[
             TotpPage(doorId: doorId),
-            const ActivityPage(),
+            if (selectedIndex == 1)
+              ActivityPage(key: ValueKey(doorId), doorId: doorId)
+            else
+              const SizedBox.shrink(),
             SettingsPage(key: ValueKey(doorId), doorId: doorId),
           ]
         : <Widget>[

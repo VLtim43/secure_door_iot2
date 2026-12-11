@@ -46,6 +46,7 @@ typedef enum {
 
 typedef enum {
   EVENT_SYNC_TOGGLE,
+  EVENT_DEBUG_OPEN,
   EVENT_CLEAR_SYNC,
   EVENT_CARD_PRESENTED,
   EVENT_CARD_REMOVED,
@@ -94,12 +95,20 @@ static QueueHandle_t events;
 static door_state_t door_state;
 static sync_window_t sync_window;
 static char totp_secret[TOTP_SECRET_LENGTH + 1];
+static char totp_code[7];
+static unsigned totp_digits;
+static bool totp_code_input;
+static bool totp_code_waiting;
 static int64_t totp_display_deadline_us;
 static bool cyan_on;
 static int64_t next_blink_us;
+static bool totp_blink_on;
+static int64_t next_totp_blink_us;
 static int64_t card_feedback_deadline_us;
 static char access_prompt[160];
 static bool servo_busy;
+
+static void blink_sync_result(rgb_led_color_t color);
 
 // Queue input without blocking its button, MQTT, or Wi-Fi producer.
 static void queue_controller_event(const controller_event_t* event) {
@@ -140,6 +149,12 @@ void controller_access_cancel(void) {
 // Send button request to the task that owns the sync window.
 void controller_request_sync_toggle(void) {
   controller_event_t event = {.type = EVENT_SYNC_TOGGLE};
+  queue_controller_event(&event);
+}
+
+// Open from the physical debug button without requesting backend approval.
+void controller_request_debug_open(void) {
+  controller_event_t event = {.type = EVENT_DEBUG_OPEN};
   queue_controller_event(&event);
 }
 
@@ -282,7 +297,7 @@ static bool clear_saved_sync_status(void) {
 static void show_default_screen(void) {
   card_feedback_deadline_us = 0;
   rgb_led_set_color(RGB_LED_COLOR_OFF);
-  oled_display_show_text(door_state == DOOR_SYNCED ? "Ready" : "Not synced");
+  oled_display_show_text(door_state == DOOR_SYNCED ? "Ready" : "Pair device");
 }
 
 // Refresh the prompt only when digits, step, or remaining seconds change.
@@ -302,7 +317,72 @@ static void show_access_prompt(void) {
 // Clear the setup secret and its display timer.
 static void clear_totp_display(void) {
   totp_display_deadline_us = 0;
+  totp_code_input = false;
+  totp_code_waiting = false;
+  totp_digits = 0;
+  memset(totp_code, 0, sizeof(totp_code));
+  totp_blink_on = false;
+  next_totp_blink_us = 0;
+  rgb_led_set_color(RGB_LED_COLOR_OFF);
   memset(totp_secret, 0, sizeof(totp_secret));
+}
+
+// Show the first six-digit code prompt on the door keypad.
+static void show_totp_code_prompt(const char* title) {
+  char masked[7];
+  for (unsigned i = 0; i < 6; i++) {
+    masked[i] = i < totp_digits ? '*' : '_';
+  }
+  masked[6] = '\0';
+  char text[96];
+  snprintf(text, sizeof(text), "%s\n%s\nOK: submit\n*: erase #:cancel",
+           title, masked);
+  oled_display_show_text(text);
+}
+
+// Send the first TOTP code entered on the IR remote for backend validation.
+static bool publish_totp_code(void) {
+  cJSON* message = cJSON_CreateObject();
+  if (!message || !cJSON_AddStringToObject(message, "code", totp_code)) {
+    cJSON_Delete(message);
+    return false;
+  }
+  char payload[96];
+  bool ok = cJSON_PrintPreallocated(message, payload, sizeof(payload), false);
+  if (ok) {
+    ok = mqtt_enqueue("totp-confirm", payload, strlen(payload));
+  }
+  cJSON_Delete(message);
+  return ok;
+}
+
+static void handle_totp_digit(unsigned digit) {
+  if (!totp_code_input || totp_code_waiting || digit > 9 ||
+      totp_digits >= 6) {
+    return;
+  }
+  totp_code[totp_digits++] = '0' + digit;
+  totp_code[totp_digits] = '\0';
+  show_totp_code_prompt("Type TOTP code");
+}
+
+static void handle_totp_erase(void) {
+  if (totp_code_input && !totp_code_waiting && totp_digits) {
+    totp_code[--totp_digits] = '\0';
+    show_totp_code_prompt("Type TOTP code");
+  }
+}
+
+static void handle_totp_submit(void) {
+  if (!totp_code_input || totp_code_waiting || totp_digits != 6) {
+    return;
+  }
+  if (!publish_totp_code()) {
+    oled_display_show_text("TOTP offline");
+    return;
+  }
+  totp_code_waiting = true;
+  oled_display_show_text("Checking TOTP");
 }
 
 // Show the setup QR until confirmation or its deadline.
@@ -317,11 +397,35 @@ static void handle_totp_setup(const char* payload, size_t length) {
   }
   const char* status = cJSON_GetStringValue(
       cJSON_GetObjectItemCaseSensitive(message, "status"));
-  if (status && strcmp(status, "confirmed") == 0) {
+  if (status && (strcmp(status, "confirmed") == 0 ||
+                 strcmp(status, "revoked") == 0)) {
+    bool confirmed = strcmp(status, "confirmed") == 0;
     cJSON_Delete(message);
     if (totp_display_deadline_us) {
       clear_totp_display();
       show_default_screen();
+      blink_sync_result(confirmed ? RGB_LED_COLOR_GREEN : RGB_LED_COLOR_RED);
+    }
+    return;
+  }
+  if (status && strcmp(status, "code_required") == 0) {
+    cJSON_Delete(message);
+    if (totp_display_deadline_us) {
+      totp_code_input = true;
+      totp_code_waiting = false;
+      totp_digits = 0;
+      memset(totp_code, 0, sizeof(totp_code));
+      show_totp_code_prompt("Type TOTP code");
+    }
+    return;
+  }
+  if (status && strcmp(status, "invalid") == 0) {
+    cJSON_Delete(message);
+    if (totp_display_deadline_us) {
+      totp_code_waiting = false;
+      totp_digits = 0;
+      memset(totp_code, 0, sizeof(totp_code));
+      show_totp_code_prompt("Try again");
     }
     return;
   }
@@ -339,7 +443,10 @@ static void handle_totp_setup(const char* payload, size_t length) {
     }
     memcpy(totp_secret, secret, sizeof(totp_secret));
     totp_display_deadline_us =
-        esp_timer_get_time() + (int64_t)(remaining * MICROS_PER_SECOND);
+      esp_timer_get_time() + (int64_t)(remaining * MICROS_PER_SECOND);
+    totp_code_input = false;
+    totp_code_waiting = false;
+    totp_digits = 0;
     oled_display_qrcode(totp_secret);
   }
   cJSON_Delete(message);
@@ -433,11 +540,12 @@ static void complete_sync(void) {
   }
   clear_sync_window();
   door_state = DOOR_SYNCED;
+  oled_display_set_paired(true);
   oled_display_show_text("Device synced");
   blink_sync_result(RGB_LED_COLOR_GREEN);
 }
 
-// Show RFID result and open only after backend grants access.
+// Show the current access result on the OLED and LED.
 static void show_card_access_result(rfid_access_result_t result) {
   if (result != RFID_ACCESS_NONE && totp_display_deadline_us) {
     clear_totp_display();
@@ -454,8 +562,6 @@ static void show_card_access_result(rfid_access_result_t result) {
           esp_timer_get_time() + CARD_FEEDBACK_US;
       oled_display_show_text("Access granted");
       rgb_led_set_color(RGB_LED_COLOR_GREEN);
-      servo_busy = true;
-      servo_request_open();
       break;
     case RFID_ACCESS_DENIED:
       card_feedback_deadline_us =
@@ -477,6 +583,24 @@ static void show_card_access_result(rfid_access_result_t result) {
       break;
     case RFID_ACCESS_NONE:
       break;
+  }
+}
+
+// Report opening only after the servo accepts a new open command.
+static void open_for_access_attempt(const char* request_id) {
+  if (!servo_request_open()) {
+    ESP_LOGW(TAG, "Servo did not start opening");
+    return;
+  }
+  servo_busy = true;
+
+  char payload[96];
+  int length = snprintf(payload, sizeof(payload),
+                        "{\"request_id\":\"%s\",\"opening_commanded_at\":%" PRId64 "}",
+                        request_id, (int64_t)time(NULL));
+  if (length <= 0 || (size_t)length >= sizeof(payload) ||
+      !mqtt_enqueue("servo-opening", payload, (size_t)length)) {
+    ESP_LOGW(TAG, "Could not queue servo opening report");
   }
 }
 
@@ -502,8 +626,9 @@ static void forget_sync_status(void) {
     return;
   }
   door_state = DOOR_UNSYNCED;
+  oled_display_set_paired(false);
   clear_totp_display();
-  oled_display_show_text("Not synced");
+  oled_display_show_text("Sync cleared");
   blink_sync_result(RGB_LED_COLOR_MAGENTA);
   ESP_LOGI(TAG, "Local sync status cleared");
 }
@@ -544,6 +669,12 @@ static void handle_controller_event(const controller_event_t* event) {
         ESP_LOGI(TAG, "Sync button ignored: already synced");
       }
       break;
+    case EVENT_DEBUG_OPEN:
+      if (servo_request_open()) {
+        servo_busy = true;
+        rfid_access_cancel();
+      }
+      break;
     case EVENT_CARD_PRESENTED:
       if (door_state == DOOR_SYNCED && !servo_busy && !card_feedback_deadline_us) {
         show_card_access_result(
@@ -579,28 +710,51 @@ static void handle_controller_event(const controller_event_t* event) {
       break;
     case EVENT_CARD_DECISION:
       if (door_state == DOOR_SYNCED) {
-        show_card_access_result(rfid_access_handle_decision(
-            event->data.mqtt_message.payload, event->data.mqtt_message.length));
+        char granted_id[RFID_ACCESS_REQUEST_ID_SIZE];
+        rfid_access_result_t result = rfid_access_handle_decision(
+            event->data.mqtt_message.payload, event->data.mqtt_message.length,
+            granted_id);
+        show_card_access_result(result);
+        if (result == RFID_ACCESS_GRANTED) {
+          open_for_access_attempt(granted_id);
+        }
       }
       break;
     case EVENT_ACCESS_DIGIT:
-      rfid_access_digit(event->data.digit);
+      if (totp_code_input) {
+        handle_totp_digit(event->data.digit);
+      } else {
+        rfid_access_digit(event->data.digit);
+      }
       break;
     case EVENT_ACCESS_ERASE:
-      rfid_access_erase();
+      if (totp_code_input) {
+        handle_totp_erase();
+      } else {
+        rfid_access_erase();
+      }
       break;
     case EVENT_ACCESS_SUBMIT:
-      show_card_access_result(rfid_access_submit());
+      if (totp_code_input) {
+        handle_totp_submit();
+      } else {
+        show_card_access_result(rfid_access_submit());
+      }
       break;
     case EVENT_ACCESS_CANCEL:
-      if (rfid_access_is_pending()) {
+      if (totp_code_input) {
+        totp_code_input = false;
+        totp_code_waiting = false;
+        totp_digits = 0;
+        oled_display_qrcode(totp_secret);
+      } else if (rfid_access_is_pending()) {
         rfid_access_cancel();
         show_card_access_result(RFID_ACCESS_DENIED);
       }
       break;
     case EVENT_SERVO_STATE:
       servo_busy = event->data.servo.event != SERVO_EVENT_CLOSED;
-      if (totp_display_deadline_us) {
+      if (door_state == DOOR_SYNCING || totp_display_deadline_us) {
         break;
       }
       if (event->data.servo.event == SERVO_EVENT_OPENING ||
@@ -663,6 +817,17 @@ static void blink_sync_led(void) {
   next_blink_us = now + BLINK_US;
 }
 
+// Blink yellow while the phone has not finished TOTP enrollment.
+static void blink_totp_led(void) {
+  int64_t now = esp_timer_get_time();
+  if (!totp_display_deadline_us || now < next_totp_blink_us) {
+    return;
+  }
+  totp_blink_on = !totp_blink_on;
+  rgb_led_set_color(totp_blink_on ? RGB_LED_COLOR_YELLOW : RGB_LED_COLOR_OFF);
+  next_totp_blink_us = now + BLINK_US;
+}
+
 // Process one input at a time, then check sync timeout and LED timing.
 static void controller_task(void* arg) {
   (void)arg;
@@ -673,22 +838,24 @@ static void controller_task(void* arg) {
     }
     check_sync_timeout();
     blink_sync_led();
+    blink_totp_led();
     show_card_access_result(rfid_access_check_timeout());
     show_access_prompt();
     check_card_feedback_timeout();
-    if (totp_display_deadline_us &&
-        esp_timer_get_time() >= totp_display_deadline_us) {
-      clear_totp_display();
-      show_default_screen();
-    }
+  if (totp_display_deadline_us &&
+      esp_timer_get_time() >= totp_display_deadline_us) {
+    clear_totp_display();
+    show_default_screen();
   }
+}
 }
 
 // Restore saved sync state, register MQTT status, and start the event loop.
 void controller_start(void) {
   door_state = check_saved_sync_status() ? DOOR_SYNCED : DOOR_UNSYNCED;
+  oled_display_set_paired(door_state == DOOR_SYNCED);
   servo_set_event_callback(on_servo_event);
-  oled_display_show_text(door_state == DOOR_SYNCED ? "Ready" : "Not synced");
+  show_default_screen();
 
   events = xQueueCreate(12, sizeof(controller_event_t));
   ESP_ERROR_CHECK(events ? ESP_OK : ESP_ERR_NO_MEM);

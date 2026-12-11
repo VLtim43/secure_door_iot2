@@ -7,6 +7,13 @@ import 'package:http/http.dart' as http;
 import 'package:pointycastle/asn1.dart';
 import 'package:pointycastle/export.dart';
 
+typedef AccessEntry = ({
+  DateTime startedAt,
+  String result,
+  String? reason,
+  DateTime? openingCommandedAt,
+});
+
 class DoorApi {
   static const storage = FlutterSecureStorage();
   static const _doorIdKey = 'paired_door_id';
@@ -83,6 +90,25 @@ class DoorApi {
     }, expectedStatus: 202);
   }
 
+  // Tell the door to replace its setup QR with the first-code prompt.
+  static Future<void> totpReady(String doorId) async {
+    final issuedAt = DateTime.now().millisecondsSinceEpoch;
+    await _post('/totp/ready', {
+      'issued_at': issuedAt,
+      'signature': await _sign('totp/ready\n$doorId\n$issuedAt'),
+    }, expectedStatus: 200);
+  }
+
+  // Check whether the door has confirmed its first code.
+  static Future<bool> totpStatus(String doorId) async {
+    final issuedAt = DateTime.now().millisecondsSinceEpoch;
+    final result = await _post('/totp/status', {
+      'issued_at': issuedAt,
+      'signature': await _sign('totp/status\n$doorId\n$issuedAt'),
+    }, expectedStatus: 200);
+    return result['confirmed'] == true;
+  }
+
   // Load or save the ordered access methods using the paired owner's key.
   static Future<List<String>> accessMethods(
     String doorId, {
@@ -106,6 +132,32 @@ class DoorApi {
       throw const FormatException('Unexpected access settings.');
     }
     return List<String>.from(saved);
+  }
+
+  // Fetch the latest access attempts using the paired owner's key.
+  static Future<List<AccessEntry>> accessActivity(String doorId) async {
+    const path = '/access/activity';
+    final issuedAt = DateTime.now().millisecondsSinceEpoch;
+    final response = await _post(path, {
+      'issued_at': issuedAt,
+      'signature': await _sign('$path\n$doorId\n$issuedAt'),
+    }, expectedStatus: 200);
+    final entries = response['entries'] as List<dynamic>;
+    return [
+      for (final entry in entries)
+        (
+          startedAt: DateTime.fromMillisecondsSinceEpoch(
+            (entry['started_at'] as int) * 1000,
+          ),
+          result: entry['result'] as String,
+          reason: entry['reason'] as String?,
+          openingCommandedAt: entry['opening_commanded_at'] is int
+              ? DateTime.fromMillisecondsSinceEpoch(
+                  (entry['opening_commanded_at'] as int) * 1000,
+                )
+              : null,
+        ),
+    ];
   }
 
   // Sign the exact request message with the paired private key.
@@ -134,6 +186,15 @@ class DoorApi {
     if (result['valid'] != true) {
       throw StateError('Code did not match. Check the secret and try again.');
     }
+  }
+
+  // Revoke the server secret and reset the door to RFID-only access.
+  static Future<void> revokeTotp(String doorId) async {
+    final issuedAt = DateTime.now().millisecondsSinceEpoch;
+    await _post('/totp/revoke', {
+      'issued_at': issuedAt,
+      'signature': await _sign('totp/revoke\n$doorId\n$issuedAt'),
+    }, expectedStatus: 200);
   }
 
   // Send JSON to the configured Function URL and surface backend errors.

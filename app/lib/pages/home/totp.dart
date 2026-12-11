@@ -23,9 +23,15 @@ class _TotpPageState extends State<TotpPage> {
 
   Hmac? _hmac;
   Timer? _timer;
+  Timer? _setupPollTimer;
   bool _loading = true;
   bool _requesting = false;
+  bool _revoking = false;
+  bool _setupPending = false;
+  bool _checkingSetup = false;
+  String? _pendingSecret;
   String? _error;
+  String? _message;
 
   String get _secretKey => 'totp_secret_${widget.doorId}';
 
@@ -38,6 +44,7 @@ class _TotpPageState extends State<TotpPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _setupPollTimer?.cancel();
     super.dispose();
   }
 
@@ -67,6 +74,7 @@ class _TotpPageState extends State<TotpPage> {
     setState(() {
       _requesting = true;
       _error = null;
+      _message = null;
     });
     try {
       if (!DebugDemo.enabled) await DoorApi.requestTotp(widget.doorId);
@@ -77,12 +85,15 @@ class _TotpPageState extends State<TotpPage> {
       );
       if (secret == null || !mounted) return;
       final hmac = _decodeSecret(secret);
-      final step = DateTime.now().millisecondsSinceEpoch ~/ _periodMs;
       if (DebugDemo.enabled) {
         DebugDemo.secret = secret;
       } else {
-        await DoorApi.confirmTotp(_code(hmac, step));
-        await DoorApi.storage.write(key: _secretKey, value: secret);
+        _pendingSecret = secret;
+        await DoorApi.totpReady(widget.doorId);
+        if (mounted) {
+          setState(() => _setupPending = true);
+          _startSetupPolling();
+        }
       }
       if (mounted) _startTimer(hmac);
     } on StateError catch (error) {
@@ -91,6 +102,87 @@ class _TotpPageState extends State<TotpPage> {
       if (mounted) setState(() => _error = 'Could not complete TOTP setup.');
     } finally {
       if (mounted) setState(() => _requesting = false);
+    }
+  }
+
+  void _startSetupPolling() {
+    _setupPollTimer?.cancel();
+    _setupPollTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+      if (_checkingSetup || !_setupPending || !mounted) return;
+      _checkingSetup = true;
+      try {
+        if (await DoorApi.totpStatus(widget.doorId)) {
+          final secret = _pendingSecret;
+          if (secret != null) {
+            await DoorApi.storage.write(key: _secretKey, value: secret);
+          }
+          _setupPollTimer?.cancel();
+          if (mounted) {
+            setState(() {
+              _setupPending = false;
+              _pendingSecret = null;
+              _message = 'TOTP setup complete.';
+            });
+          }
+        }
+      } catch (_) {
+        // Keep waiting while the door submits the first code.
+      } finally {
+        _checkingSetup = false;
+      }
+    });
+  }
+
+  Future<void> _revokeTotp() async {
+    if (_revoking) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Revoke TOTP?'),
+        content: const Text(
+          'This removes TOTP from the door and returns access to RFID-only.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Revoke'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _revoking = true;
+      _error = null;
+    });
+    try {
+      if (DebugDemo.enabled) {
+        DebugDemo.secret = null;
+        DebugDemo.totp = false;
+      } else {
+        await DoorApi.revokeTotp(widget.doorId);
+        await DoorApi.storage.delete(key: _secretKey);
+      }
+      _timer?.cancel();
+      _setupPollTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _hmac = null;
+          _setupPending = false;
+          _pendingSecret = null;
+          _message = 'TOTP revoked. RFID-only access is active.';
+        });
+      }
+    } on StateError catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not revoke TOTP.');
+    } finally {
+      if (mounted) setState(() => _revoking = false);
     }
   }
 
@@ -170,6 +262,10 @@ class _TotpPageState extends State<TotpPage> {
                     ),
                   ),
                 ],
+                if (_message != null) ...[
+                  const SizedBox(height: 16),
+                  Text(_message!, textAlign: TextAlign.center),
+                ],
               ],
             ),
           ),
@@ -190,7 +286,9 @@ class _TotpPageState extends State<TotpPage> {
               Text(
                 DebugDemo.enabled
                     ? 'DEMO CODE • NOT FOR A REAL DOOR'
-                    : 'YOUR ACCESS CODE',
+                    : (_setupPending
+                          ? 'TYPE THIS CODE ON THE DOOR'
+                          : 'YOUR ACCESS CODE'),
                 style: Theme.of(context).textTheme.labelLarge?.copyWith(
                   color: Theme.of(context).colorScheme.primary,
                   letterSpacing: 1.5,
@@ -233,9 +331,17 @@ class _TotpPageState extends State<TotpPage> {
               ),
               const SizedBox(height: 32),
               Text(
-                'A new code appears every 30 seconds.',
+                _setupPending
+                    ? 'Enter this six-digit code with the IR remote, then press OK.'
+                    : 'A new code appears every 30 seconds.',
                 style: Theme.of(context).textTheme.bodySmall,
                 textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              OutlinedButton.icon(
+                onPressed: _revoking ? null : _revokeTotp,
+                icon: const Icon(Icons.delete_outline),
+                label: Text(_revoking ? 'Revoking…' : 'Revoke TOTP'),
               ),
             ],
           ),

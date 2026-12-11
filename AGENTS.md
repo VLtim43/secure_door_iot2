@@ -18,12 +18,12 @@ University demo. `core/` is ESP-IDF firmware, `backend/` is Go Lambda, `terrafor
 - **Access:** When synced, ESP32 sends UID and request ID. Lambda checks the active card and snapshots the saved policy. It replies `grant`, `deny`, or `next` with method, step/total, and absolute expiry. RFID is always first; optional confirmed TOTP is supported. ESP32 submits six IR digits with OK, erases with Star, and cancels with Hash. Each step has up to 30 seconds; the whole attempt has a two-minute limit. Duplicate prompts never restart timers. Only a matching final grant opens the servo.
 - **Access settings:** Flutter saves an owner-signed, ordered policy on the DynamoDB owner record. Unsupported methods (including PIN until enrollment and verification exist) cannot be newly saved; existing unsupported policies fail closed. Debug app builds use in-memory demo data rather than the backend.
 
-MQTT topics are scoped as `doors/<door>/…`. ESP32 publishes `sync`, `card-read`, and `access-response`; Lambda publishes `sync-status`, `decision`, and `totp-setup`. Correlate replies with the active sync window or access request. The `door-sync` table stores temporary windows; `owners` stores the public key, TOTP setup state, and access policy; `allowed-cards` stores UID status; `access-attempts` stores one record per door/request ID with final outcomes and seven-day TTL retention. A scheduled Lambda invocation finalizes unattended timeouts every minute; authorization checks expiry immediately, not via TTL.
+MQTT topics are scoped as `doors/<door>/…`. ESP32 publishes `sync`, `card-read`, `access-response`, and `servo-opening`; Lambda publishes `sync-status`, `decision`, and `totp-setup`. Correlate replies with the active sync window or access request. The `door-sync` table stores temporary windows; `owners` stores the public key, TOTP setup state, and access policy; `allowed-cards` stores UID status; `access-attempts` stores one record per door/request ID with final outcomes and seven-day TTL retention. A scheduled Lambda invocation finalizes unattended timeouts every minute; authorization checks expiry immediately, not via TTL.
 
 ## Next work
 
 1. **More methods:** Add owner-authenticated PIN setup with secure storage and guess limiting, then a backend verifier and ESP32 input handler. The step sequence and attempt storage are already generic; unsupported methods must never be skipped.
-2. **Activity:** Attempts already record timestamps and final authentication outcomes. Report servo opening separately over MQTT under the same ID; a grant is not proof that the servo opened. Actual door position would need a sensor. Fetch recent attempts from an owner-authenticated endpoint for Flutter Activity.
+2. **Door position:** ESP32 already reports accepted open commands on `servo-opening` under the same request ID, and Flutter Activity shows the timestamp. Actual door position would need a sensor.
 
 ## Working conventions
 

@@ -13,9 +13,11 @@ Type commands at the `door>` prompt and press Enter:
 - `sync`: start/cancel pairing, like a single button click.
 - `reset_door_sync`: clear the local synced flag, like triple-clicking the button.
   This does not delete the backend owner, TOTP setup, or access settings.
+- `wifi_set "SSID" "password"`: save a 2.4 GHz network in NVS and restart.
+  Omit the password for an open network. The USB terminal echoes the command.
 
-Exit the monitor with Ctrl+]. Wi-Fi credential configuration is not implemented
-through this console yet.
+USB-configured credentials take precedence over `main/secrets.h` and survive a
+normal reflash or pairing reset. Exit the monitor with Ctrl+].
 
 To also clear cloud ownership, run the separate script from the repository root:
 

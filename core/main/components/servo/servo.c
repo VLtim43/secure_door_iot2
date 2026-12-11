@@ -86,19 +86,21 @@ static void on_timer(TimerHandle_t timer) {
 }
 
 // Open only when closed; ignore duplicate requests during an active cycle.
-void servo_request_open(void) {
+bool servo_request_open(void) {
   if (!state_lock) {
-    return;
+    return false;
   }
 
   xSemaphoreTake(state_lock, portMAX_DELAY);
-  if (state == SERVO_CLOSED) {
+  bool started = state == SERVO_CLOSED;
+  if (started) {
     state = SERVO_OPENING;
     set_pulse(SERVO_OPEN_PULSE_US);
     notify(SERVO_EVENT_OPENING, 0);
     start_timer(pdMS_TO_TICKS(SERVO_MOVE_MS));
   }
   xSemaphoreGive(state_lock);
+  return started;
 }
 
 // Install the callback used to update controller feedback.

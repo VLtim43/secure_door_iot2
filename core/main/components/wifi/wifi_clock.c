@@ -11,12 +11,64 @@
 #include "controller/controller.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "nvs.h"
 #include "secrets.h"
 
 static const char* TAG = "wifi_clock";
 static EventGroupHandle_t wifi_events;
 static const EventBits_t WIFI_CONNECTED = BIT0;
 enum { NETWORK_WAIT_MS = 10000 };
+
+typedef struct {
+  uint8_t ssid[32];
+  uint8_t password[64];
+} wifi_credentials_t;
+
+// Save both credentials together so boot never reads a half-updated pair.
+esp_err_t wifi_clock_save_credentials(const char* ssid, const char* password) {
+  wifi_credentials_t credentials = {0};
+  size_t ssid_length = strlen(ssid);
+  size_t password_length = strlen(password);
+  if (ssid_length == 0 || ssid_length > sizeof(credentials.ssid) ||
+      (password_length > 0 && password_length < 8) ||
+      password_length > sizeof(credentials.password) ||
+      (password_length == sizeof(credentials.password) &&
+       strspn(password, "0123456789abcdefABCDEF") != password_length)) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  memcpy(credentials.ssid, ssid, ssid_length);
+  memcpy(credentials.password, password, password_length);
+  nvs_handle_t storage;
+  esp_err_t err = nvs_open("wifi_setup", NVS_READWRITE, &storage);
+  if (err != ESP_OK) {
+    return err;
+  }
+  err = nvs_set_blob(storage, "credentials", &credentials, sizeof(credentials));
+  if (err == ESP_OK) {
+    err = nvs_commit(storage);
+  }
+  nvs_close(storage);
+  return err;
+}
+
+// Prefer the USB-provisioned network; keep compiled defaults for existing devices.
+static void load_wifi_credentials(wifi_sta_config_t* station) {
+  wifi_credentials_t credentials;
+  nvs_handle_t storage;
+  if (nvs_open("wifi_setup", NVS_READONLY, &storage) == ESP_OK) {
+    size_t length = sizeof(credentials);
+    esp_err_t err = nvs_get_blob(storage, "credentials", &credentials, &length);
+    nvs_close(storage);
+    if (err == ESP_OK && length == sizeof(credentials) && credentials.ssid[0]) {
+      memcpy(station->ssid, credentials.ssid, sizeof(station->ssid));
+      memcpy(station->password, credentials.password, sizeof(station->password));
+      return;
+    }
+  }
+  strlcpy((char*)station->ssid, WIFI_SSID, sizeof(station->ssid));
+  strlcpy((char*)station->password, WIFI_PASSWORD, sizeof(station->password));
+}
 
 // Reconnect on disconnect and track whether the station has an IP address.
 static void on_wifi_event(void* arg, esp_event_base_t base, int32_t event_id,
@@ -66,9 +118,8 @@ void wifi_clock_start(void) {
                                              on_wifi_event, NULL));
 
   wifi_config_t wifi_config = {0};
-  strlcpy((char*)wifi_config.sta.ssid, WIFI_SSID, sizeof(wifi_config.sta.ssid));
-  strlcpy((char*)wifi_config.sta.password, WIFI_PASSWORD,
-          sizeof(wifi_config.sta.password));
+  load_wifi_credentials(&wifi_config.sta);
+  ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
   ESP_ERROR_CHECK(esp_wifi_start());
@@ -92,7 +143,7 @@ void wifi_clock_wait_for_sync(void) {
     }
     if (xEventGroupGetBits(wifi_events) & WIFI_CONNECTED) {
       ESP_LOGW(TAG, "Waiting for time sync");
-      controller_show_network_status("Time sync offline");
+      controller_show_network_status("Time sync off");
     }
   }
 }

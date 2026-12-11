@@ -210,3 +210,25 @@ func (queries *Queries) ConfirmTOTPSecret(ctx context.Context, door, publicKey, 
 	}
 	return err
 }
+
+// Remove TOTP and make RFID the active policy in one owner-checked write.
+func (queries *Queries) RevokeTOTP(ctx context.Context, door, publicKey string, issuedAt int64) error {
+	_, err := queries.awsClient.UpdateItem(ctx, &awsdynamodb.UpdateItemInput{
+		TableName: aws.String(queries.ownersTable),
+		Key: map[string]types.AttributeValue{
+			"door": &types.AttributeValueMemberS{Value: door},
+		},
+		ConditionExpression: aws.String("public_key = :owner"),
+		UpdateExpression:    aws.String("SET access_methods = :rfid, access_policy_issued_at = :issued REMOVE totp_secret, totp_confirmed"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":owner":  &types.AttributeValueMemberS{Value: publicKey},
+			":rfid":   &types.AttributeValueMemberL{Value: []types.AttributeValue{&types.AttributeValueMemberS{Value: "rfid"}}},
+			":issued": &types.AttributeValueMemberN{Value: strconv.FormatInt(issuedAt, 10)},
+		},
+	})
+	var ownerChanged *types.ConditionalCheckFailedException
+	if errors.As(err, &ownerChanged) {
+		return ErrSyncUnavailable
+	}
+	return err
+}

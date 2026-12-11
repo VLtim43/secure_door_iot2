@@ -49,6 +49,16 @@ resource "aws_iot_policy" "door" {
       {
         Effect   = "Allow"
         Action   = "iot:Publish"
+        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/totp-confirm"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "iot:Publish"
+        Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/servo-opening"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "iot:Publish"
         Resource = "arn:aws:iot:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:topic/doors/${var.thing_name}/sync"
       },
       {

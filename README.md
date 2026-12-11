@@ -60,6 +60,7 @@ sync code is shown as text.
 | Clicks | Action |
 | --- | --- |
 | 1 | Start sync when unsynced; cancel sync when syncing |
+| 2 | Open the servo locally for debugging; no backend approval |
 | 3 | Clear local sync status; manually remove backend owner before resync |
 | Hold | No action |
 

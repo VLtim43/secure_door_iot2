@@ -26,9 +26,9 @@ Terraform creates door-prefixed tables:
 ## Routes
 
 POST endpoints: `/sync/accept`, `/totp/setup`, `/totp/confirm`, `/totp/verify`,
-`/access/settings/read`, and `/access/settings/save`.
+`/access/settings/read`, `/access/settings/save`, and `/access/activity`.
 
-MQTT inputs under `doors/<door>/`: `sync`, `card-read`, and `access-response`.
+MQTT inputs under `doors/<door>/`: `sync`, `card-read`, `access-response`, and `servo-opening`.
 Outputs: `sync-status`, `totp-setup`, and `decision`.
 
 An access attempt starts with RFID, reads the policy once, and replies with:
@@ -45,7 +45,10 @@ attempt; duplicate messages replay the saved result rather than reverify it.
 Each step has up to 30 seconds, bounded by a two-minute overall expiry. A scheduled
 invocation closes offline timeouts every minute; late inputs are rejected
 immediately regardless of that sweep. Authentication grants are not evidence of
-physical opening, and there is not yet an Activity HTTP endpoint.
+physical opening. When the servo accepts an open command, the door reports the
+request ID and `opening_commanded_at`. Lambda records it once on the matching
+grant. The owner-signed Activity endpoint includes that timestamp with the latest
+20 attempt outcomes, newest first.
 
 Currently supported policies are RFID alone and RFID followed by confirmed TOTP.
 New PIN policies are rejected, and previously saved unsupported policies deny

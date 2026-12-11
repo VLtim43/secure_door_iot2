@@ -14,6 +14,7 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 
+	"secure_door_iot2/backend/src/dynamodb/attempts"
 	"secure_door_iot2/backend/src/dynamodb/doorSync"
 	"secure_door_iot2/backend/src/events/helpers"
 )
@@ -25,12 +26,14 @@ type DoorSyncStore interface {
 	ReadOwnerCredentials(ctx context.Context, door string) (publicKey, secret string, err error)
 	SaveTOTPSecret(ctx context.Context, door, publicKey, candidate string) (string, error)
 	ConfirmTOTPSecret(ctx context.Context, door, publicKey, secret string) error
+	RevokeTOTP(ctx context.Context, door, publicKey string, issuedAt int64) error
+	ReadConfirmedTOTP(ctx context.Context, door string) (string, string, error)
 	ReadAccessPolicy(ctx context.Context, door string) (publicKey string, methods []string, err error)
 	SaveAccessPolicy(ctx context.Context, door, publicKey string, methods []string, issuedAt int64) error
 }
 
-// HandleRequest routes door sync, TOTP, and access settings requests.
-func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries DoorSyncStore, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
+// HandleRequest routes door sync, TOTP, and access requests.
+func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest, thingName string, doorSyncQueries DoorSyncStore, activity *attempts.Queries, publish func(context.Context, string, []byte) error) events.LambdaFunctionURLResponse {
 	if request.RequestContext.HTTP.Method != "POST" {
 		return response(405, `{"error":"method not allowed"}`)
 	}
@@ -39,12 +42,20 @@ func HandleRequest(ctx context.Context, request events.LambdaFunctionURLRequest,
 		return handleSync(ctx, request, thingName, doorSyncQueries, publish)
 	case "/totp/setup":
 		return handleTOTPSetup(ctx, request, thingName, doorSyncQueries, publish)
+	case "/totp/ready":
+		return handleTOTPReady(ctx, request, thingName, doorSyncQueries, publish)
+	case "/totp/status":
+		return handleTOTPStatus(ctx, request, thingName, doorSyncQueries)
 	case "/totp/verify":
 		return handleTOTPCode(ctx, request, thingName, doorSyncQueries, nil)
 	case "/totp/confirm":
 		return handleTOTPCode(ctx, request, thingName, doorSyncQueries, publish)
+	case "/totp/revoke":
+		return handleTOTPRevoke(ctx, request, thingName, doorSyncQueries, publish)
 	case "/access/settings/read", "/access/settings/save":
 		return handleAccessSettings(ctx, request, thingName, doorSyncQueries)
+	case "/access/activity":
+		return handleAccessActivity(ctx, request, thingName, doorSyncQueries, activity)
 	default:
 		return response(404, `{"error":"not found"}`)
 	}

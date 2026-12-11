@@ -15,7 +15,7 @@
 static const char* TAG = "debug_button";
 
 // 1. Debounce the button and distinguish a short press from a hold.
-// 2. Send one sync-toggle request for each short press.
+// 2. Dispatch single-click sync, double-click debug open, or triple-click reset.
 // 3. Ignore holds.
 
 enum {
@@ -51,7 +51,7 @@ static void handle_button_edge(button_gesture_t* gesture, bool pressed,
   }
 }
 
-// Debounce GPIO32 and toggle sync on each short press.
+// Debounce GPIO32 and wait for the click sequence before dispatching.
 static void debug_button_task(void* arg) {
   (void)arg;
   bool last_sample = false;
@@ -81,6 +81,9 @@ static void debug_button_task(void* arg) {
       if (gesture.click_count == 1) {
         ESP_LOGI(TAG, "Button short press");
         controller_request_sync_toggle();
+      } else if (gesture.click_count == 2) {
+        ESP_LOGI(TAG, "Button double click");
+        controller_request_debug_open();
       }
       gesture.click_count = 0;
       gesture.click_deadline_us = 0;

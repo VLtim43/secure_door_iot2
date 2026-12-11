@@ -33,7 +33,7 @@ func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBClient *dy
 		if err := json.Unmarshal(event, &request); err != nil {
 			return nil, err
 		}
-		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync, publishMQTTTopic), nil
+		return httphandler.HandleRequest(ctx, request, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync, dynamoDBClient.Attempts, publishMQTTTopic), nil
 	}
 
 	// Scheduled cleanup records final outcomes even when a door disconnects.
@@ -68,6 +68,18 @@ func EventHandler(ctx context.Context, event json.RawMessage, dynamoDBClient *dy
 			return nil, err
 		}
 		return nil, iot.HandleAccessResponse(ctx, response, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync, dynamoDBClient.Attempts, publishMQTTTopic)
+	case "totp-confirm":
+		var confirmation iot.TOTPConfirmEvent
+		if err := json.Unmarshal(event, &confirmation); err != nil {
+			return nil, err
+		}
+		return nil, iot.HandleTOTPConfirm(ctx, confirmation, os.Getenv("THING_NAME"), dynamoDBClient.DoorSync, publishMQTTTopic)
+	case "servo-opening":
+		var opening iot.ServoOpeningEvent
+		if err := json.Unmarshal(event, &opening); err != nil {
+			return nil, err
+		}
+		return nil, iot.HandleServoOpening(ctx, opening, os.Getenv("THING_NAME"), dynamoDBClient.Attempts.RecordOpeningCommand)
 	default:
 		return nil, os.ErrInvalid
 	}

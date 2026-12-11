@@ -53,6 +53,13 @@ type AccessResponseEvent struct {
 	MQTTRoute string `json:"mqtt_route"`
 }
 
+type TOTPConfirmEvent struct {
+	Code      string `json:"code"`
+	ThingName string `json:"thing_name"`
+	EventType string `json:"event_type"`
+	MQTTRoute string `json:"mqtt_route"`
+}
+
 type AccessDecision struct {
 	UID       string `json:"uid"`
 	RequestID string `json:"request_id"`
@@ -65,6 +72,14 @@ type AccessDecision struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
+type ServoOpeningEvent struct {
+	RequestID   string `json:"request_id"`
+	CommandedAt int64  `json:"opening_commanded_at"`
+	ThingName   string `json:"thing_name"`
+	EventType   string `json:"event_type"`
+	MQTTRoute   string `json:"mqtt_route"`
+}
+
 type SyncWindowWriter interface {
 	SaveSyncWindowFromMQTT(context.Context, string, string, string, int64, int64) error
 }
@@ -72,6 +87,32 @@ type SyncWindowWriter interface {
 type AccessPolicyReader interface {
 	ReadAccessPolicy(context.Context, string) (string, []string, error)
 	ReadConfirmedTOTP(context.Context, string) (string, string, error)
+}
+
+type TOTPSetupStore interface {
+	ReadOwnerCredentials(context.Context, string) (string, string, error)
+	ReadConfirmedTOTP(context.Context, string) (string, string, error)
+	ConfirmTOTPSecret(context.Context, string, string, string) error
+}
+
+// Confirm the first TOTP code entered on the door.
+func HandleTOTPConfirm(ctx context.Context, event TOTPConfirmEvent, expectedDoor string, store TOTPSetupStore, publish func(context.Context, string, []byte) error) error {
+	if event.EventType != "mqtt-iot" || event.MQTTRoute != "totp-confirm" ||
+		event.ThingName != expectedDoor || len(event.Code) != 6 {
+		return fmt.Errorf("invalid TOTP confirmation")
+	}
+	owner, secret, err := store.ReadOwnerCredentials(ctx, expectedDoor)
+	if err != nil {
+		return err
+	}
+	status := `{"status":"invalid"}`
+	if owner != "" && secret != "" && helpers.ValidTOTP(secret, event.Code) {
+		if err := store.ConfirmTOTPSecret(ctx, expectedDoor, owner, secret); err != nil {
+			return err
+		}
+		status = `{"status":"confirmed"}`
+	}
+	return publish(ctx, fmt.Sprintf("doors/%s/totp-setup", expectedDoor), []byte(status))
 }
 
 type AttemptStore interface {
@@ -281,6 +322,17 @@ func HandleAccessResponse(ctx context.Context, event AccessResponseEvent, expect
 		return publishDecision(ctx, current, publish)
 	}
 	return publishDecision(ctx, next, publish)
+}
+
+// Record a door's opening report against the request that granted access.
+func HandleServoOpening(ctx context.Context, event ServoOpeningEvent, expectedDoor string, record func(context.Context, string, string, int64, int64) error) error {
+	if event.EventType != "mqtt-iot" || event.MQTTRoute != "servo-opening" ||
+		expectedDoor == "" || event.ThingName != expectedDoor ||
+		!validRequestID(event.RequestID) || event.CommandedAt <= 0 ||
+		event.CommandedAt > time.Now().Unix()+clockSkewSeconds {
+		return fmt.Errorf("invalid servo opening event")
+	}
+	return record(ctx, expectedDoor, event.RequestID, event.CommandedAt, clockSkewSeconds)
 }
 
 // Bind the AWS IoT client to QoS 1 publishing.

@@ -1,5 +1,10 @@
 #pragma once
 
+#include "esp_err.h"
+
+// Save station credentials for the next boot without changing pairing.
+esp_err_t wifi_clock_save_credentials(const char* ssid, const char* password);
+
 // Start station Wi-Fi and keep retrying when it disconnects.
 void wifi_clock_start(void);
 

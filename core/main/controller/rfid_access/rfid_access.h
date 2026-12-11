@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+enum { RFID_ACCESS_REQUEST_ID_SIZE = 17 };
+
 typedef enum {
   RFID_ACCESS_NONE,
   RFID_ACCESS_CHECKING,
@@ -16,9 +18,10 @@ typedef enum {
 // Publish one card lookup unless another lookup is already pending.
 rfid_access_result_t rfid_access_request(const char* uid);
 
-// Accept only a decision matching the current UID and request ID.
+// Accept only a matching decision and copy the request ID on a final grant.
 rfid_access_result_t rfid_access_handle_decision(const char* payload,
-                                                 size_t length);
+                                                 size_t length,
+                                                 char granted_id[RFID_ACCESS_REQUEST_ID_SIZE]);
 
 // Return timeout when the backend did not answer in time.
 rfid_access_result_t rfid_access_check_timeout(void);

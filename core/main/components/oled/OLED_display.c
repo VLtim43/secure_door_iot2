@@ -11,9 +11,11 @@ static const char* TAG = "OLED";
 static ssd1306_handle_t s_display_handle;
 static bool s_wifi_connected;
 static bool s_mqtt_connected;
+static bool s_paired;
 static bool s_qrcode_visible;
 
 enum {
+  OLED_PAIRING_ICON_X = 104,
   OLED_AWS_ICON_X = 112,
   OLED_WIFI_ICON_X = 120,
 };
@@ -23,12 +25,17 @@ static const uint8_t WIFI_ICON_8X8[] = {0x04, 0x12, 0x09, 0x65,
                                         0x65, 0x09, 0x12, 0x04};
 static const uint8_t BLANK_ICON_8X8[8] = {0};
 static const uint8_t AWS_ICON_8X8[] = {0x7e, 0x09, 0x09, 0x09,
-                                       0x7e, 0x00, 0x00, 0x00};
+                                        0x7e, 0x00, 0x00, 0x00};
+static const uint8_t PAIRING_ICON_8X8[] = {0x7f, 0x09, 0x09, 0x09,
+                                            0x06, 0x00, 0x00, 0x00};
 
-// Draw Wi-Fi and AWS connectivity indicators in the OLED's top-right corner.
-static void oled_display_update_mqtt_icon(void) {
+// Draw pairing status beside the Wi-Fi and AWS icons without using a text row.
+static void oled_display_draw_header(void) {
   const uint8_t* wifi_icon = s_wifi_connected ? WIFI_ICON_8X8 : BLANK_ICON_8X8;
   const uint8_t* aws_icon = s_mqtt_connected ? AWS_ICON_8X8 : BLANK_ICON_8X8;
+  const uint8_t* pairing_icon = s_paired ? PAIRING_ICON_8X8 : BLANK_ICON_8X8;
+  ESP_ERROR_CHECK(ssd1306_display_image(s_display_handle, 0,
+                                        OLED_PAIRING_ICON_X, pairing_icon, 8));
   ESP_ERROR_CHECK(ssd1306_display_image(s_display_handle, 0,
                                         OLED_WIFI_ICON_X, wifi_icon, 8));
   ESP_ERROR_CHECK(ssd1306_display_image(s_display_handle, 0,
@@ -38,18 +45,23 @@ static void oled_display_update_mqtt_icon(void) {
 void oled_display_set_wifi_connected(bool connected) {
   s_wifi_connected = connected;
   if (s_display_handle && !s_qrcode_visible) {
-    oled_display_update_mqtt_icon();
+    oled_display_draw_header();
   }
 }
 
 void oled_display_set_mqtt_connected(bool connected) {
   s_mqtt_connected = connected;
   if (s_display_handle && !s_qrcode_visible) {
-    oled_display_update_mqtt_icon();
+    oled_display_draw_header();
   }
 }
 
-// Render up to seven rows of normal text below the status icon.
+// Cache the controller's pairing state for the next screen redraw.
+void oled_display_set_paired(bool paired) {
+  s_paired = paired;
+}
+
+// Render up to seven rows of normal text below the status header.
 void oled_display_show_text(const char* text) {
   if (s_display_handle == NULL || text == NULL) {
     return;
@@ -71,7 +83,7 @@ void oled_display_show_text(const char* text) {
           ssd1306_display_text(s_display_handle, page, line, false));
     }
   }
-  oled_display_update_mqtt_icon();
+  oled_display_draw_header();
   s_qrcode_visible = false;
 }
 
@@ -89,7 +101,7 @@ static void show_setup_code(const char* title, const char* code,
   if (footer != NULL) {
     ESP_ERROR_CHECK(ssd1306_display_text(s_display_handle, 7, footer, false));
   }
-  oled_display_update_mqtt_icon();
+  oled_display_draw_header();
   s_qrcode_visible = false;
 }
 

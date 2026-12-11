@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../door_api.dart';
 import '../../debug_demo.dart';
+import '../home/totp_enrollment.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.doorId});
@@ -17,6 +18,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _pin = false;
   bool _loaded = false;
   bool _busy = false;
+  bool _totpConfigured = false;
   String? _message;
 
   @override
@@ -32,6 +34,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _message = null;
     });
     try {
+      _totpConfigured = await _hasTotpConfigured();
       final List<String> methods;
       if (DebugDemo.enabled) {
         if (save) {
@@ -71,6 +74,32 @@ class _SettingsPageState extends State<SettingsPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  // Check the same secret the TOTP page uses for offline codes.
+  Future<bool> _hasTotpConfigured() async {
+    if (DebugDemo.enabled) return DebugDemo.secret != null;
+    final secret = await DoorApi.storage.read(
+      key: 'totp_secret_${widget.doorId}',
+    );
+    return secret != null && totpSecretPattern.hasMatch(secret);
+  }
+
+  Future<void> _changeTotp(bool value) async {
+    if (value) {
+      _totpConfigured = await _hasTotpConfigured();
+    }
+    if (!mounted) return;
+    if (value && !_totpConfigured) {
+      setState(() {
+        _message = 'Set up TOTP first in the TOTP tab.';
+      });
+      return;
+    }
+    setState(() {
+      _totp = value;
+      _message = null;
+    });
   }
 
   @override
@@ -140,10 +169,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   value: _totp,
                   onChanged: !_loaded || _busy
                       ? null
-                      : (value) => setState(() {
-                          _totp = value;
-                          _message = null;
-                        }),
+                      : _changeTotp,
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.pin_outlined),
