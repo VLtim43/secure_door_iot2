@@ -119,4 +119,8 @@ All routes use `POST`. Requests require owner-signed `issued_at` and `signature`
 2. Flutter calls `/totp/ready`. Enter its six-digit code on the IR remote.
 3. The sixth digit submits over MQTT. Lambda confirms enrollment.
 
-[Firmware and serial commands](core/README.md) · [App](app/README.md) · [Backend and deployment](backend/README.md)
+## Component READMEs
+
+- [Firmware and serial commands](core/README.md)
+- [Flutter app](app/README.md)
+- [Backend and deployment](backend/README.md)
