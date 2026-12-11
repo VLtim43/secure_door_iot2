@@ -1,3 +1,7 @@
+.env
+.env.*
+!.env.example
+
 /core/main/secrets.h
 /terraform/.terraform/
 /terraform/*.tfstate
