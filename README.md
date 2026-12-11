@@ -36,22 +36,22 @@ flowchart LR
 sequenceDiagram
     participant ESP as ESP32
     participant App as Flutter App
-    participant Backend
-    Note over ESP: Unsynced until double-click shows a one-time code for two minutes
-    ESP->>Backend: Announce code over authenticated AWS IoT
-    Note over App: Enter code and generate key pair
-    App->>Backend: POST /sync/accept with code and public key
-    Note over Backend: Accept the pending sync and save the owner key atomically
-    Backend->>ESP: MQTT sync-status: accepted with matching code
-    Backend-->>App: 200 Accepted with door ID
+    participant IoT as AWS IoT
+    participant Lambda
+    participant DB as DynamoDB
+    Note over ESP: One click starts sync and shows a code
+    ESP->>IoT: MQTT sync code
+    IoT->>Lambda: IoT rule invokes Lambda
+    App->>Lambda: HTTPS code + public key
+    Lambda->>DB: Save owner key
+    Lambda->>IoT: MQTT sync-status accepted
+    IoT->>ESP: Accepted code
+    Lambda-->>App: Accepted
 ```
 
-**Clients:** Flutter's **Pair Device** screen or `curl`. Flutter saves the owner key locally and uses it to sign TOTP setup requests.
+Flutter sends the code and public key. The owner key is saved locally for signed requests.
 
-ESP32 saves accepted state in NVS after the matching MQTT confirmation.
-Current firmware builds only the sync flow; RFID and servo component sources
-remain, but card scanning and debug door opening are not started. The door
-sync code is shown as text.
+ESP32 saves the accepted state in NVS.
 
 ## Debug button
 
@@ -59,21 +59,23 @@ sync code is shown as text.
 | --- | --- |
 | 1 | Start sync when unsynced; cancel sync when syncing |
 | 2 | Open the servo locally for debugging; no backend approval |
-| 3 | Clear local sync status; manually remove backend owner before resync |
+| 3 | Clear local sync status and local RFID cache |
 | Hold | No action |
 
 ## MQTT topics
 
 | Topic | Sender → receiver | Purpose |
 | --- | --- | --- |
-| `doors/<door>/card-read` | ESP32 → Lambda | Existing backend RFID route; not used by current sync-only firmware build |
-| `doors/<door>/decision` | Lambda → ESP32 | Existing backend RFID decision route; not subscribed by current firmware build |
+| `doors/<door>/card-read` | ESP32 → Lambda | RFID access request |
+| `doors/<door>/decision` | Lambda → ESP32 | Access decision |
 | `doors/<door>/sync` | ESP32 → Lambda | `start` or `cancel` with `code`, `issued_at`, and `expires_at` |
 | `doors/<door>/sync-status` | Lambda → ESP32 | `accepted` with matching `code` after owner saved |
 | `doors/<door>/totp-setup` | Lambda → ESP32 | Eight-character Base32 `secret` and Unix `expires_at` for the setup display |
+| `doors/<door>/totp-confirm` | ESP32 → Lambda | First TOTP code during enrollment |
+| `doors/<door>/access-response` | ESP32 → Lambda | TOTP access response |
+| `doors/<door>/servo-opening` | ESP32 → Lambda | Accepted door-opening event |
 
-The IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route`
-(`"card-read"` or `"sync"`) from the MQTT topic before invoking Lambda.
+IoT rules add `event_type: "mqtt-iot"` and derive `mqtt_route` from each topic.
 
 ## DynamoDB tables
 
