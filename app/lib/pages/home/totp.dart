@@ -242,18 +242,37 @@ class _TotpPageState extends State<TotpPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Icon(
-                    Icons.lock_clock_outlined,
-                    size: 40,
-                    color: Theme.of(context).colorScheme.primary,
+                Card(
+                  color: const Color(0xFF173F49),
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.lock_clock_outlined,
+                          size: 44,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 18),
+                        const Expanded(
+                          child: Text(
+                            'Extra security,\nright on time.',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 21,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 28),
                 Text(
                   'One-time codes',
-                  style: Theme.of(context).textTheme.headlineSmall,
+                  style: Theme.of(context).textTheme.headlineMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -308,39 +327,44 @@ class _TotpPageState extends State<TotpPage> {
                   letterSpacing: 1.5,
                 ),
               ),
-              const SizedBox(height: 32),
-              SizedBox.square(
-                dimension: 210,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Positioned.fill(
-                      child: CircularProgressIndicator(
-                        value: remaining / _periodMs,
-                        strokeWidth: 6,
-                        strokeCap: StrokeCap.round,
-                        backgroundColor: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHighest,
-                        semanticsLabel: 'Time remaining',
-                      ),
-                    ),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
+              const SizedBox(height: 24),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: SizedBox.square(
+                    dimension: 210,
+                    child: Stack(
+                      alignment: Alignment.center,
                       children: [
-                        Text(
-                          _code(hmac, now ~/ _periodMs),
-                          style: Theme.of(context).textTheme.displaySmall
-                              ?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 2,
-                              ),
+                        Positioned.fill(
+                          child: CircularProgressIndicator(
+                            value: remaining / _periodMs,
+                            strokeWidth: 6,
+                            strokeCap: StrokeCap.round,
+                            backgroundColor: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
+                            semanticsLabel: 'Time remaining',
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                        Text('${(remaining / 1000).ceil()} s remaining'),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _code(hmac, now ~/ _periodMs),
+                              style: Theme.of(context).textTheme.displaySmall
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 2,
+                                  ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text('${(remaining / 1000).ceil()} s remaining'),
+                          ],
+                        ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
               ),
               const SizedBox(height: 32),

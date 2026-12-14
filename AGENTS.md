@@ -30,5 +30,5 @@ MQTT topics are scoped as `doors/<door>/…`. ESP32 publishes `sync`, `card-read
 - Keep changes small. Follow existing folders, use names that describe the action, and add one-line comments for major functions or flow steps.
 - Keep OLED/LED state in the controller task. Hardware and MQTT callbacks hand off events; avoid blocking the controller while waiting for replies.
 - Do not add tests unless requested. Run `idf.py build` from `core/`, `go build ./...` from `backend/`, or `flutter analyze` from `app/` as relevant.
-- From the repo root, deploy with `bash backend/build.sh` then `terraform -chdir=terraform apply`. Get the current URL with `terraform -chdir=terraform output -raw pairing_url`; override the app default with `flutter run --dart-define=PAIRING_URL=<url>`.
+- From the repo root, deploy with `bash backend/build.sh` then `terraform -chdir=terraform apply`. Get the current URL with `terraform -chdir=terraform output -raw pairing_url`; set `PAIRING_URL` in ignored `app/.env`, then run from `app/` with `flutter run --release --dart-define-from-file=.env`.
 - For a fresh pairing demo, triple-click resets ESP32 NVS only. Use the reset script separately for the cloud records; deleting the owner also removes its TOTP and access settings.

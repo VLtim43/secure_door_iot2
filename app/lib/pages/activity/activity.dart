@@ -69,14 +69,24 @@ class _ActivityPageState extends State<ActivityPage> {
       onRefresh: _refresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(20),
         children: [
+          Text(
+            'OVERVIEW',
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: Theme.of(context).colorScheme.primary,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.5,
+            ),
+          ),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
                 child: Text(
-                  'Access activity',
-                  style: Theme.of(context).textTheme.headlineSmall,
+                  'Your door',
+                  style: Theme.of(context).textTheme.headlineMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
               IconButton(
@@ -86,48 +96,144 @@ class _ActivityPageState extends State<ActivityPage> {
               ),
             ],
           ),
+          const SizedBox(height: 20),
+          Card(
+            color: const Color(0xFF173F49),
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: const Icon(
+                      Icons.door_front_door_outlined,
+                      color: Colors.white,
+                      size: 30,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Paired door',
+                          style: TextStyle(color: Color(0xFFB7D7D2)),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          widget.doorId,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 28),
+          Text(
+            'Recent activity',
+            style: Theme.of(context).textTheme.titleLarge
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 12),
           if (_loading) const LinearProgressIndicator(),
-          if (_error != null) Text(_error!),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
           if (!_loading && _error == null && _entries.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Text('No access attempts yet.'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.history_rounded,
+                      size: 32,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text('No access attempts yet.'),
+                    const SizedBox(height: 4),
+                    const Text('Door activity will show up here.'),
+                  ],
+                ),
+              ),
             ),
           for (final entry in _entries) ...[
-            const Divider(height: 1),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(switch ((entry.result, entry.reason)) {
-                ('grant', _) => 'Granted',
-                ('deny', 'timeout') => 'Timed out',
-                ('deny', 'cancelled') => 'Canceled',
-                ('deny', _) => 'Denied',
-                ('next', _) => 'In progress',
-                _ => 'Unknown outcome',
-              }),
-              subtitle: switch ((
-                entry.result,
-                entry.reason,
-                entry.openingCommandedAt,
-              )) {
-                ('grant', _, final DateTime opened) => Text(
-                  'Servo commanded open at ${labels.formatTimeOfDay(TimeOfDay.fromDateTime(opened))}',
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Card(
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  leading: CircleAvatar(
+                    backgroundColor: entry.result == 'grant'
+                        ? const Color(0xFFD9F1EB)
+                        : const Color(0xFFFCE8E4),
+                    child: Icon(
+                      entry.result == 'grant'
+                          ? Icons.lock_open_rounded
+                          : Icons.lock_outline_rounded,
+                      color: entry.result == 'grant'
+                          ? Theme.of(context).colorScheme.primary
+                          : Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                  title: Text(switch ((entry.result, entry.reason)) {
+                    ('grant', _) => 'Granted',
+                    ('deny', 'timeout') => 'Timed out',
+                    ('deny', 'cancelled') => 'Canceled',
+                    ('deny', _) => 'Denied',
+                    ('next', _) => 'In progress',
+                    _ => 'Unknown outcome',
+                  }),
+                  subtitle: switch ((
+                    entry.result,
+                    entry.reason,
+                    entry.openingCommandedAt,
+                  )) {
+                    ('grant', _, final DateTime opened) => Text(
+                      'Servo commanded open at ${labels.formatTimeOfDay(TimeOfDay.fromDateTime(opened))}',
+                    ),
+                    ('grant', _, null) => const Text(
+                      'Servo opening not reported',
+                    ),
+                    (_, 'card_denied', _) => const Text('Card not allowed'),
+                    (_, 'invalid_code', _) => const Text('Incorrect code'),
+                    (_, 'method_not_configured', _) => const Text(
+                      'Method not configured',
+                    ),
+                    (_, 'unsupported_policy', _) => const Text(
+                      'Unsupported access policy',
+                    ),
+                    _ => null,
+                  },
+                  trailing: Text(
+                    '${labels.formatShortDate(entry.startedAt)}\n'
+                    '${labels.formatTimeOfDay(TimeOfDay.fromDateTime(entry.startedAt))}',
+                    textAlign: TextAlign.end,
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
                 ),
-                ('grant', _, null) => const Text('Servo opening not reported'),
-                (_, 'card_denied', _) => const Text('Card not allowed'),
-                (_, 'invalid_code', _) => const Text('Incorrect code'),
-                (_, 'method_not_configured', _) => const Text(
-                  'Method not configured',
-                ),
-                (_, 'unsupported_policy', _) => const Text(
-                  'Unsupported access policy',
-                ),
-                _ => null,
-              },
-              trailing: Text(
-                '${labels.formatShortDate(entry.startedAt)}\n'
-                '${labels.formatTimeOfDay(TimeOfDay.fromDateTime(entry.startedAt))}',
-                textAlign: TextAlign.end,
               ),
             ),
           ],

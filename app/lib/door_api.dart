@@ -18,11 +18,7 @@ class DoorApi {
   static const storage = FlutterSecureStorage();
   static const _doorIdKey = 'paired_door_id';
   static const _privateKey = 'door_owner_private_key';
-  static const _url = String.fromEnvironment(
-    'PAIRING_URL',
-    defaultValue:
-        'https://6y2oye3p5irygakvjj6qgekb7a0zhcqq.lambda-url.us-east-1.on.aws/',
-  );
+  static const _url = String.fromEnvironment('PAIRING_URL');
   static final _curve = ECDomainParameters('prime256v1');
 
   // Unlock the paired screens only when this app has the door's private key.
@@ -220,6 +216,9 @@ class DoorApi {
     Map<String, Object> body, {
     required int expectedStatus,
   }) async {
+    if (_url.isEmpty) {
+      throw StateError('Set PAIRING_URL in app/.env and run with --dart-define-from-file=.env.');
+    }
     final response = await http
         .post(
           Uri.parse(_url).resolve(path),

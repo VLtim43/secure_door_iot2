@@ -95,7 +95,9 @@ class _AppShellState extends State<AppShell> {
         if (choice == 'delete') {
           try {
             final notified = await DoorApi.deletePairing(doorId);
-            if (!notified) notice = 'Cloud deleted. Reset door locally if it stays paired.';
+            if (!notified) {
+              notice = 'Cloud deleted. Reset door locally if it stays paired.';
+            }
           } on StateError catch (error) {
             if (error.message != 'door not synced' &&
                 error.message != 'door owner changed') {
@@ -114,13 +116,18 @@ class _AppShellState extends State<AppShell> {
         selectedIndex = 0;
       });
       if (notice != null) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(notice)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(notice)));
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Could not delete pairing. Try again or forget phone only.'),
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not delete pairing. Try again or forget phone only.',
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => deletingPairing = false);
@@ -151,12 +158,23 @@ class _AppShellState extends State<AppShell> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Row(
+        title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.shield_outlined),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primary,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.door_front_door_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
+            ),
             SizedBox(width: 12),
-            Text('Secure Door'),
+            Text('Secure Door', style: TextStyle(fontWeight: FontWeight.w700)),
           ],
         ),
         actions: DebugDemo.enabled
@@ -197,16 +215,16 @@ class _AppShellState extends State<AppShell> {
                 });
               },
               destinations: paired
-                   ? const [
+                  ? const [
                       NavigationDestination(
-                        icon: Icon(Icons.history_outlined),
-                        selectedIcon: Icon(Icons.history),
-                        label: 'Activity',
+                        icon: Icon(Icons.space_dashboard_outlined),
+                        selectedIcon: Icon(Icons.space_dashboard_rounded),
+                        label: 'Overview',
                       ),
                       NavigationDestination(
                         icon: Icon(Icons.password_outlined),
                         selectedIcon: Icon(Icons.password),
-                        label: 'TOTP',
+                        label: 'Codes',
                       ),
                       NavigationDestination(
                         icon: Icon(Icons.settings_outlined),
@@ -218,7 +236,7 @@ class _AppShellState extends State<AppShell> {
                       NavigationDestination(
                         icon: Icon(Icons.link_outlined),
                         selectedIcon: Icon(Icons.link),
-                        label: 'Pair Device',
+                        label: 'Pair',
                       ),
                       NavigationDestination(
                         icon: Icon(Icons.settings_outlined),

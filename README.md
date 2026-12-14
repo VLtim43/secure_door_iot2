@@ -161,8 +161,10 @@ Run from `app/`. Add `-d linux` for Linux desktop.
 | Mode | Command |
 | --- | --- |
 | In-memory demo | `flutter run` |
-| Live backend | `flutter run --release` |
+| Live backend | Set `PAIRING_URL=<function-url>` in `app/.env`, then `flutter run --release --dart-define-from-file=.env` |
 | Custom backend | `flutter run --release --dart-define=PAIRING_URL=<function-url>` |
+
+`app/.env` is git-ignored. Flutter embeds `PAIRING_URL` in the built app; do not put secrets in it.
 
 | Screen | Purpose |
 | --- | --- |

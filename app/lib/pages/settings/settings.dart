@@ -146,7 +146,8 @@ class _SettingsPageState extends State<SettingsPage> {
           children: [
             Text(
               'Access methods',
-              style: Theme.of(context).textTheme.headlineSmall,
+              style: Theme.of(context).textTheme.headlineMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
             Text(
@@ -154,36 +155,37 @@ class _SettingsPageState extends State<SettingsPage> {
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 24),
-            Column(
-              children: [
-                const SwitchListTile(
-                  secondary: Icon(Icons.contactless_outlined),
-                  title: Text('RFID'),
-                  subtitle: Text('Always required'),
-                  value: true,
-                  onChanged: null,
-                ),
-                SwitchListTile(
-                  secondary: const Icon(Icons.password_outlined),
-                  title: const Text('TOTP'),
-                  subtitle: const Text('Rotating one-time code'),
-                  value: _totp,
-                  onChanged: !_loaded || _busy
-                      ? null
-                      : _changeTotp,
-                ),
-                SwitchListTile(
-                  secondary: const Icon(Icons.pin_outlined),
-                  title: const Text('Numeric password'),
-                  value: _pin,
-                  onChanged: !_loaded || _busy || (!DebugDemo.enabled && !_pin)
-                      ? null
-                      : (value) => setState(() {
-                          _pin = value;
-                          _message = null;
-                        }),
-                ),
-              ],
+            Card(
+              child: Column(
+                children: [
+                  const SwitchListTile(
+                    secondary: Icon(Icons.contactless_outlined),
+                    title: Text('RFID'),
+                    subtitle: Text('Always required'),
+                    value: true,
+                    onChanged: null,
+                  ),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.password_outlined),
+                    title: const Text('TOTP'),
+                    subtitle: const Text('Rotating one-time code'),
+                    value: _totp,
+                    onChanged: !_loaded || _busy ? null : _changeTotp,
+                  ),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.pin_outlined),
+                    title: const Text('Numeric password'),
+                    value: _pin,
+                    onChanged:
+                        !_loaded || _busy || (!DebugDemo.enabled && !_pin)
+                        ? null
+                        : (value) => setState(() {
+                            _pin = value;
+                            _message = null;
+                          }),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 20),
             FilledButton(
@@ -196,11 +198,27 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
             if (widget.onDeletePairing != null) ...[
               const SizedBox(height: 32),
-              const Divider(),
+              Text(
+                'DEVICE',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.2,
+                ),
+              ),
               const SizedBox(height: 12),
-              OutlinedButton(
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.door_front_door_outlined),
+                  title: const Text('Paired door'),
+                  subtitle: Text(widget.doorId!),
+                ),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
                 onPressed: _busy ? null : widget.onDeletePairing,
-                child: const Text('Delete pairing'),
+                icon: const Icon(Icons.link_off_rounded),
+                label: const Text('Delete pairing'),
               ),
             ],
           ],
