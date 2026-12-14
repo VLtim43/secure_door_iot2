@@ -12,22 +12,22 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors =
         ColorScheme.fromSeed(
-          seedColor: const Color(0xFF087E78),
-          surface: const Color(0xFFF8FAF9),
+          seedColor: const Color(0xFF2196F3),
+          surface: const Color(0xFFF4F9FF),
         ).copyWith(
-          primary: const Color(0xFF087E78),
+          primary: const Color(0xFF2196F3),
           onPrimary: Colors.white,
-          secondary: const Color(0xFF334C60),
+          secondary: const Color(0xFF0277BD),
         );
     return MaterialApp(
       title: 'Secure Door',
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: colors,
-        scaffoldBackgroundColor: const Color(0xFFF8FAF9),
+        scaffoldBackgroundColor: const Color(0xFFF4F9FF),
         textTheme: ThemeData.light().textTheme.apply(
-          bodyColor: const Color(0xFF1A303A),
-          displayColor: const Color(0xFF1A303A),
+          bodyColor: const Color(0xFF17324D),
+          displayColor: const Color(0xFF17324D),
         ),
         appBarTheme: AppBarTheme(
           backgroundColor: colors.surface,
@@ -38,7 +38,7 @@ class MyApp extends StatelessWidget {
         ),
         navigationBarTheme: NavigationBarThemeData(
           backgroundColor: colors.surface,
-          indicatorColor: const Color(0xFFD9F1EB),
+          indicatorColor: const Color(0xFFDDEFFF),
           height: 72,
         ),
         cardTheme: CardThemeData(
@@ -47,7 +47,7 @@ class MyApp extends StatelessWidget {
           margin: EdgeInsets.zero,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(24),
-            side: const BorderSide(color: Color(0xFFE3EAE7)),
+            side: const BorderSide(color: Color(0xFFDCEAF5)),
           ),
         ),
         inputDecorationTheme: InputDecorationTheme(
@@ -55,11 +55,11 @@ class MyApp extends StatelessWidget {
           fillColor: Colors.white,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
-            borderSide: const BorderSide(color: Color(0xFFDCE5E1)),
+            borderSide: const BorderSide(color: Color(0xFFDCEAF5)),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
-            borderSide: const BorderSide(color: Color(0xFFDCE5E1)),
+            borderSide: const BorderSide(color: Color(0xFFDCEAF5)),
           ),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 16,

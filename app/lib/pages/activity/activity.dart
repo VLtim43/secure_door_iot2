@@ -52,6 +52,30 @@ class _ActivityPageState extends State<ActivityPage> {
                 reason: 'timeout',
                 openingCommandedAt: null,
               ),
+              (
+                startedAt: now.subtract(const Duration(minutes: 24)),
+                result: 'deny',
+                reason: 'invalid_code',
+                openingCommandedAt: null,
+              ),
+              (
+                startedAt: now.subtract(const Duration(hours: 2)),
+                result: 'grant',
+                reason: null,
+                openingCommandedAt: now.subtract(const Duration(hours: 2)),
+              ),
+              (
+                startedAt: now.subtract(const Duration(hours: 5)),
+                result: 'deny',
+                reason: 'cancelled',
+                openingCommandedAt: null,
+              ),
+              (
+                startedAt: now.subtract(const Duration(days: 1)),
+                result: 'deny',
+                reason: 'method_not_configured',
+                openingCommandedAt: null,
+              ),
             ]
           : await DoorApi.accessActivity(widget.doorId);
       if (mounted) setState(() => _entries = entries);
@@ -60,6 +84,95 @@ class _ActivityPageState extends State<ActivityPage> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  // Keep every attempt in one compact, fixed-height table row.
+  Widget _activityRow(
+    BuildContext context,
+    MaterialLocalizations labels,
+    AccessEntry entry,
+  ) {
+    final status = switch ((entry.result, entry.reason)) {
+      ('grant', _) => 'Granted',
+      ('deny', 'timeout') => 'Timed out',
+      ('deny', 'cancelled') => 'Canceled',
+      ('deny', _) => 'Denied',
+      ('next', _) => 'In progress',
+      _ => 'Unknown',
+    };
+    final detail = switch ((
+      entry.result,
+      entry.reason,
+      entry.openingCommandedAt,
+    )) {
+      ('grant', _, final DateTime opened) =>
+        'Servo commanded open at ${labels.formatTimeOfDay(TimeOfDay.fromDateTime(opened))}',
+      ('grant', _, null) => 'Servo opening not reported',
+      (_, 'card_denied', _) => 'Card not allowed',
+      (_, 'invalid_code', _) => 'Incorrect code',
+      (_, 'method_not_configured', _) => 'Method not configured',
+      (_, 'unsupported_policy', _) => 'Unsupported access policy',
+      (_, 'timeout', _) => 'Access attempt expired',
+      (_, 'cancelled', _) => 'Access attempt canceled',
+      _ => 'Access attempt',
+    };
+    final (background, foreground) = switch (entry.result) {
+      'grant' => (const Color(0xFFDCF5E6), const Color(0xFF146C3B)),
+      'deny' => (const Color(0xFFFFE6E6), const Color(0xFFB4232D)),
+      _ => (const Color(0xFFDDEFFF), const Color(0xFF075B9B)),
+    };
+
+    return SizedBox(
+      height: 68,
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 96,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: background,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    status,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  detail,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 100,
+            child: Text(
+              '${labels.formatShortDate(entry.startedAt)}\n'
+              '${labels.formatTimeOfDay(TimeOfDay.fromDateTime(entry.startedAt))}',
+              textAlign: TextAlign.end,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -97,49 +210,32 @@ class _ActivityPageState extends State<ActivityPage> {
             ],
           ),
           const SizedBox(height: 20),
-          Card(
-            color: const Color(0xFF173F49),
-            child: Padding(
-              padding: const EdgeInsets.all(22),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: const Icon(
-                      Icons.door_front_door_outlined,
-                      color: Colors.white,
-                      size: 30,
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Paired door',
-                          style: TextStyle(color: Color(0xFFB7D7D2)),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          widget.doorId,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+          Row(
+            children: [
+              Icon(
+                Icons.door_front_door_outlined,
+                size: 28,
+                color: Theme.of(context).colorScheme.primary,
               ),
-            ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Paired door',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    Text(
+                      widget.doorId,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 28),
           Text(
@@ -158,84 +254,49 @@ class _ActivityPageState extends State<ActivityPage> {
               ),
             ),
           if (!_loading && _error == null && _entries.isEmpty)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  children: [
-                    Icon(
-                      Icons.history_rounded,
-                      size: 32,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    const SizedBox(height: 12),
-                    const Text('No access attempts yet.'),
-                    const SizedBox(height: 4),
-                    const Text('Door activity will show up here.'),
-                  ],
-                ),
-              ),
-            ),
-          for (final entry in _entries) ...[
             Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Card(
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.history_rounded,
+                    size: 32,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
-                  leading: CircleAvatar(
-                    backgroundColor: entry.result == 'grant'
-                        ? const Color(0xFFD9F1EB)
-                        : const Color(0xFFFCE8E4),
-                    child: Icon(
-                      entry.result == 'grant'
-                          ? Icons.lock_open_rounded
-                          : Icons.lock_outline_rounded,
-                      color: entry.result == 'grant'
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                  title: Text(switch ((entry.result, entry.reason)) {
-                    ('grant', _) => 'Granted',
-                    ('deny', 'timeout') => 'Timed out',
-                    ('deny', 'cancelled') => 'Canceled',
-                    ('deny', _) => 'Denied',
-                    ('next', _) => 'In progress',
-                    _ => 'Unknown outcome',
-                  }),
-                  subtitle: switch ((
-                    entry.result,
-                    entry.reason,
-                    entry.openingCommandedAt,
-                  )) {
-                    ('grant', _, final DateTime opened) => Text(
-                      'Servo commanded open at ${labels.formatTimeOfDay(TimeOfDay.fromDateTime(opened))}',
-                    ),
-                    ('grant', _, null) => const Text(
-                      'Servo opening not reported',
-                    ),
-                    (_, 'card_denied', _) => const Text('Card not allowed'),
-                    (_, 'invalid_code', _) => const Text('Incorrect code'),
-                    (_, 'method_not_configured', _) => const Text(
-                      'Method not configured',
-                    ),
-                    (_, 'unsupported_policy', _) => const Text(
-                      'Unsupported access policy',
-                    ),
-                    _ => null,
-                  },
-                  trailing: Text(
-                    '${labels.formatShortDate(entry.startedAt)}\n'
-                    '${labels.formatTimeOfDay(TimeOfDay.fromDateTime(entry.startedAt))}',
-                    textAlign: TextAlign.end,
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                ),
+                  const SizedBox(height: 12),
+                  const Text('No access attempts yet.'),
+                  const SizedBox(height: 4),
+                  const Text('Door activity will show up here.'),
+                ],
               ),
             ),
+          if (_entries.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'RESULT',
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 100,
+                    child: Text(
+                      'DATE & TIME',
+                      textAlign: TextAlign.end,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+          ],
+          for (final entry in _entries) ...[
+            _activityRow(context, labels, entry),
+            const Divider(height: 1),
           ],
         ],
       ),

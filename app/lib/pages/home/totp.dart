@@ -242,33 +242,15 @@ class _TotpPageState extends State<TotpPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Card(
-                  color: const Color(0xFF173F49),
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.lock_clock_outlined,
-                          size: 44,
-                          color: Colors.white,
-                        ),
-                        const SizedBox(width: 18),
-                        const Expanded(
-                          child: Text(
-                            'Extra security,\nright on time.',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 21,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Icon(
+                    Icons.lock_clock_outlined,
+                    size: 40,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
                 ),
-                const SizedBox(height: 28),
+                const SizedBox(height: 20),
                 Text(
                   'One-time codes',
                   style: Theme.of(context).textTheme.headlineMedium
@@ -317,11 +299,9 @@ class _TotpPageState extends State<TotpPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                DebugDemo.enabled
-                    ? 'DEMO CODE • NOT FOR A REAL DOOR'
-                    : (_setupPending
-                          ? 'TYPE THIS CODE ON THE DOOR'
-                          : 'YOUR ACCESS CODE'),
+                _setupPending
+                    ? 'TYPE THIS CODE ON THE DOOR'
+                    : 'YOUR ACCESS CODE',
                 style: Theme.of(context).textTheme.labelLarge?.copyWith(
                   color: Theme.of(context).colorScheme.primary,
                   letterSpacing: 1.5,
@@ -339,7 +319,7 @@ class _TotpPageState extends State<TotpPage> {
                         Positioned.fill(
                           child: CircularProgressIndicator(
                             value: remaining / _periodMs,
-                            strokeWidth: 6,
+                            strokeWidth: 9,
                             strokeCap: StrokeCap.round,
                             backgroundColor: Theme.of(context)
                                 .colorScheme
